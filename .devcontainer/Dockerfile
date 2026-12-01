@@ -1,4 +1,4 @@
-FROM debian:13.7-slim
+FROM debian:13.8-slim
 WORKDIR /workspace
 
 # Install development packages
@@ -16,7 +16,7 @@ RUN apt-get update && \
         python3-dev="3.13.5-1" \
         python-is-python3="3.13.3-1" \
         shfmt="3.8.0-1+b8" \
-        vim="2:9.1.1230-2" \
+        vim="2:9.1.1230-2+deb13u2" \
     && \
     apt-get autoremove && \
     apt-get clean && \

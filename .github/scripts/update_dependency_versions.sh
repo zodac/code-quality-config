@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 
-DEBIAN_DOCKER_IMAGE_VERSION="13.7"
+DEBIAN_DOCKER_IMAGE_VERSION="13.8"
 
 update_debian_packages() {
     dockerfile="${1}"
