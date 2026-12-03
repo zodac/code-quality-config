@@ -1,11 +1,15 @@
 # ------------------------------------------------------------------------------
 # ShellCheck configuration — https://www.shellcheck.net
 #
-# ShellCheck has no `--config <path>` flag (unlike hadolint/eslint/markdownlint):
-# it auto-discovers a `.shellcheckrc` by walking up from each checked file, so
-# this MUST live at the repo root to apply. The `shellcheck` step in
-# .github/scripts/lint_and_tests.sh picks it up automatically (repo mounted at
-# the container's working dir).
+# ShellCheck auto-discovers a `.shellcheckrc` by walking up from each checked
+# file, so placing this at the repo root applies it everywhere. Alternatively,
+# point at it explicitly with `--rcfile <path>` (ShellCheck v0.10.0+). The
+# `shellcheck` step in .github/scripts/lint_and_tests.sh mounts it at the
+# container's working dir so it is auto-discovered.
+#
+# Only directive keys are valid here: `disable`, `enable`, `extended-analysis`,
+# `external-sources`, `source`, `source-path` and `shell`. Anything else (e.g.
+# severity) must be passed as a command-line flag instead.
 #
 # This is the STRICT baseline: every optional check is turned on. Relax by
 # commenting out an `enable=` line below, or silence a single site inline with
@@ -15,7 +19,10 @@
 
 # ── Severity ──────────────────────────────────────────────────────────────────
 # Report everything down to the lowest (style) level; never hide findings.
-severity=style
+# `severity` is NOT a valid rc key (only the `-S`/`--severity` CLI flag exists),
+# and `style` is already ShellCheck's default. To pin it explicitly, run:
+#   shellcheck -S style <files>
+# severity=style
 
 # ── Sourcing ──────────────────────────────────────────────────────────────────
 # Follow `source`/`.` directives into other files, and resolve relative source

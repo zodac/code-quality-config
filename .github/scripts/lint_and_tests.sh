@@ -37,11 +37,12 @@ set -uo pipefail
 
 trap 'echo; echo "❌ Interrupted"; exit 130' INT
 
-SHELLCHECK_DOCKER_IMAGE="koalaman/shellcheck:v0.11.0"
+SHELLCHECK_DOCKER_IMAGE="koalaman/shellcheck:v0.12.0"
 
-# ShellCheck has no `--config` flag; it auto-discovers a `.shellcheckrc` by walking up from each
-# checked file. This repo keeps the canonical config under shellscript/ rather than the repo root,
-# so run_shellcheck overlays it at the container's working dir (see below).
+# ShellCheck auto-discovers a `.shellcheckrc` by walking up from each checked file (or takes one
+# explicitly via `--rcfile <path>`, v0.10.0+). This repo keeps the canonical config under
+# shellscript/ rather than the repo root, so run_shellcheck overlays it at the container's working
+# dir (see below).
 SHELLCHECKRC="shellscript/.shellcheckrc"
 
 VERBOSE=false
