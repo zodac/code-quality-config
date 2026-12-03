@@ -10,6 +10,8 @@
     </description>
 
     <rule ref="category/java/bestpractices.xml">
+        <!-- Control flow in tests is often deliberate (e.g. scanning source files, cleaning up resources in finally) -->
+        <exclude name="ControlFlowInTest" />
         <!-- Don't think a rule is necessary, should take it on a case-by-case basis to use a Supplier -->
         <exclude name="GuardLogStatement" />
         <!-- False positives with other assertion libraries -->
