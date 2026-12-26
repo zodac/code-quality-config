@@ -34,6 +34,12 @@ Contains the configuration files for various code quality tools for different la
 
 - [actionlint.yaml](./github-actions/actionlint.yaml)
 
+### Go
+
+#### [golangci-lint](https://golangci-lint.run/docs/linters/)
+
+- [.golangci.yml](./go/.golangci.yml)
+
 ### Java
 
 #### [Checkstyle](https://github.com/checkstyle/checkstyle)

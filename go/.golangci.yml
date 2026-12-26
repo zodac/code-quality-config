@@ -1,0 +1,167 @@
+# Every linter is on, and every check inside the linters that have their own list, except those turned off here with a
+# reason. A new linter is therefore on as soon as golangci-lint is updated. The aim is that no project needs a //nolint: a
+# rule that valid code breaks is changed here instead.
+#
+# golangci-lint can't extend a config, so a project uses this file as it is: golangci-lint run --config <path to this file>
+version: "2"
+
+run:
+  # Paths are relative to the project's go.mod, not to this file
+  relative-path-mode: gomod
+
+linters:
+  default: all
+  disable:
+    # Deprecated, each replaced by a new version
+    - exhaustruct
+    - gomodguard
+    - wsl
+    # Need a list for each project, and reject every dependency without one
+    - depguard
+    # Reject valid Go
+    - containedctx     # a background worker that keeps the app's context
+    - err113           # an error's text where it happens, when no caller tells it apart
+    - exhaustruct_v5   # leaving out fields whose zero value is right
+    - gochecknoglobals # tables and compiled patterns, as Go has no constant ones
+    - gosmopolitan     # time.Local
+    - mnd              # numbers that their place already explains, such as a default setting or a protocol's length
+    - noinlineerr      # if err := f(); err != nil
+    - nonamedreturns   # names that explain results of the same type
+    - tagliatelle      # the names in JSON are often somebody else's
+    - varnamelen       # short names in short scopes
+    - wrapcheck        # returning an error that already says enough
+    # Blank lines are left to the author
+    - nlreturn
+    - wsl_v5
+    # Tests may share a database, and may test what isn't exported
+    - paralleltest
+    - testpackage
+    # The same as gocyclo
+    - cyclop
+  settings:
+    copyloopvar:
+      check-alias: true
+    embeddedstructfieldcheck:
+      forbid-mutex: true
+    exhaustive:
+      check: [ switch, mapliteral, typeswitch ]
+    fatcontext:
+      check-struct-pointers: true
+    funlen:
+      lines: 60
+      statements: 50
+    gocognit:
+      min-complexity: 15
+    goconst:
+      min-occurrences: 5
+      find-duplicates: true
+      eval-const-expressions: true
+    gocritic:
+      enable-all: true
+      disabled-checks:
+        - hugeParam      # copying a struct is safer than sharing it, and rarely slow
+        - rangeValCopy   # likewise
+        - sloppyReassign # asks for what govet's shadow rejects
+        - unnamedResult  # most results need no name
+    gocyclo:
+      min-complexity: 15 # not 10, as each returned error counts
+    godoclint:
+      default: all
+      options:
+        max-len:
+          length: 150
+    godot:
+      scope: declarations # not the short comments beside code
+    govet:
+      enable-all: true
+      disable:
+        - fieldalignment # fields are in the order that reads best
+      # shadow isn't strict: it reports a hidden variable that is used again later, not each `if err := f()`
+    iface:
+      enable: [ identical, unused, opaque, unexported, unusedmethod ]
+    ineffassign:
+      check-escaping-errors: true
+    ireturn:
+      allow: [ anon, error, empty, stdlib, generic ]
+    lll:
+      line-length: 150
+      tab-width: 4
+    misspell:
+      locale: UK
+      ignore-rules: [ sanitize ] # a method's name in many libraries
+    nakedret:
+      max-func-lines: 0
+    nolintlint:
+      require-explanation: true
+      require-specific: true
+    predeclared:
+      qualified-name: true
+    revive:
+      enable-all-rules: true
+      rules:
+        # Found by another linter
+        - name: add-constant # goconst
+          disabled: true
+        - name: cognitive-complexity # gocognit
+          disabled: true
+        - name: cyclomatic # gocyclo
+          disabled: true
+        - name: function-length # funlen
+          disabled: true
+        - name: line-length-limit # lll
+          disabled: true
+        - name: unchecked-type-assertion # forcetypeassert
+          disabled: true
+        - name: unhandled-error # errcheck
+          disabled: true
+        # Reject valid Go
+        - name: confusing-naming # Load, which calls load
+          disabled: true
+        - name: max-public-structs
+          disabled: true
+        - name: multiline-if-init # a query of several lines
+          disabled: true
+        - name: nested-structs # the shape of a JSON document that is read once
+          disabled: true
+        - name: enforce-switch-style
+          arguments: [ allowNoDefault ]
+        - name: function-result-limit
+          arguments: [ 4 ]
+    sloglint:
+      key-naming-case: camel
+    staticcheck:
+      checks: [ all ]
+    usestdlibvars:
+      time-month: true
+      time-layout: true
+      crypto-hash: true
+      default-rpc-path: true
+      sql-isolation-level: true
+      tls-signature-scheme: true
+      constant-kind: true
+  exclusions:
+    rules:
+      # A test is a list of checks, is named after what it checks, repeats its example values, and may panic to fail. Its
+      # secrets, cookies and addresses are invented
+      - path: _test\.go
+        linters: [ dupword, forcetypeassert, funlen, gocognit, goconst, gocyclo, godoclint, gosec, perfsprint, prealloc ]
+
+formatters:
+  enable:
+    - gci
+    - gofmt
+    - gofumpt
+    - goimports
+    # Not golines: it gives each argument a line of its own, and splits calls inside conditions. lll finds the long lines
+  settings:
+    gci:
+      sections: [ standard, default, localmodule ]
+    gofumpt:
+      extra:
+        group-params: true
+        clothe-returns: true
+
+issues:
+  uniq-by-line: false # by default only one finding is shown for each line
+  max-issues-per-linter: 0
+  max-same-issues: 0
