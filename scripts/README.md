@@ -30,6 +30,18 @@ linters are in [`lib/images.sh`](./lib/images.sh), next to the rules, so a proje
 
 A workflow needs `submodules: true` in its checkout.
 
+## Release scripts
+
+For the workflow that releases a project, from the project's root and with the full history (`fetch-depth: 0`, `submodules: true`):
+
+- [`release/notes.sh`](./release/notes.sh) writes the release's text to the step's output `body`: `RELEASE_NOTES.md`, the Docker image (`--image`),
+  and the commits since the previous release by category. Run it before the tag is made.
+- [`release/bump.sh`](./release/bump.sh) `<released version>` commits the next patch version to `VERSION` and every `pom.xml`, and empties
+  `RELEASE_NOTES.md`. It doesn't push.
+- [`hooks/commit-msg.sh`](./hooks/commit-msg.sh) is a hook for git that requires the `[Category] text` that those notes are grouped by.
+
+[`publish.yml`](../.github/workflows/publish.yml) of this repository uses the first two.
+
 ## Change what they do
 
 Everything about one project is in its `code-quality-config-overrides` directory. Copy what you need from

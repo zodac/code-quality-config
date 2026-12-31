@@ -705,6 +705,74 @@ test_update_leaves_own_image() {
     expect_line docker-compose.yml "  image: some/project:1.0.0"
 }
 
+test_release_notes() {
+    local notes=code-quality-config/scripts/release/notes.sh
+    make_project
+    export GITHUB_REPOSITORY=some/project
+    git commit -q --allow-empty -m "[Old] Before the release"
+    git tag 1.2.3
+    git tag readme-assets
+    git commit -q --allow-empty -m "[CI] Prepare next version: 1.2.4"
+    git commit -q --allow-empty -m "[Export/Import] A category | with a slash"
+    git commit -q --allow-empty -m "No category" -m "[ci] A line of the body
+not a line of its own"
+    git commit -q --allow-empty -m "[AI tools] With a space"
+    expect_exit 0 "${notes}"
+    expect_output "## Changes since 1.2.3:"
+    expect_output "**[Export/Import]**"
+    expect_output "] A category | with a slash"
+    expect_output "**[AI tools]**"
+    expect_output "**[Uncategorised]**"
+    expect_output "] A line of the body"
+    ! grep -qE "Before the release|Prepare next|not a line|Docker image" "output" || fail "listed what it shouldn't" "$(cat "output")"
+    # The project's own notes come first, then the image. A workflow gets all of it as an output
+    echo "Read this" > RELEASE_NOTES.md
+    GITHUB_OUTPUT="${PWD}/../output" CHANGELOG_FIRST="CI" CHANGELOG_REST="Others" expect_exit 0 "${notes}" --image some/image:1.2.4
+    [[ "$(head -1 "output")" == "Read this" ]] || fail "the project's notes aren't first"
+    expect_output "[docker pull some/image:1.2.4](https://hub.docker.com/r/some/image/tags)"
+    [[ "$(grep -nE '^\*' "output" | cut -d: -f2- | head -2 | tr '\n' ' ')" == "**[ci]** *Others:* " ]] || fail "wrong order" "$(cat "output")"
+    grep -q '^body<<END_OF_NOTES_' ../output || fail "no output for the workflow"
+    # Nothing since the release, and no release at all
+    git tag 1.2.4
+    rm RELEASE_NOTES.md
+    expect_exit 0 "${notes}"
+    expect_output "- No notable changes"
+    git tag -d 1.2.3 1.2.4 > /dev/null
+    expect_exit 0 "${notes}"
+    expect_output "] Before the release"
+}
+
+test_release_bump() {
+    local bump=code-quality-config/scripts/release/bump.sh
+    make_project
+    echo 1.2.9 > VERSION
+    echo "Some notes" > RELEASE_NOTES.md
+    echo old > example.yml
+    git add -A && git commit -qm "[Test] Files"
+    echo new > example.yml
+    git add example.yml
+    echo local > unrelated
+    expect_exit 0 "${bump}" 1.2.9
+    expect_line VERSION 1.2.10
+    [[ ! -s RELEASE_NOTES.md ]] || fail "the notes aren't empty"
+    [[ "$(git log -1 --format=%s)" == "[CI] Prepare next version: 1.2.10" ]] || fail "wrong message"
+    [[ "$(git show --name-only --format= | LC_ALL=C sort | tr '\n' ' ')" == "RELEASE_NOTES.md VERSION example.yml " ]] || fail "wrong files"
+    expect_exit 1 "${bump}" 1.2
+}
+
+test_commit_message_hook() {
+    local hook=code-quality-config/scripts/hooks/commit-msg.sh subject
+    make_project
+    for subject in "[Docs] Text" "[Export/Import] Text" $'# comment\n\n[A b] Text' "Merge branch 'x'" "fixup! x"; do
+        echo "${subject}" > ../message
+        expect_exit 0 "${hook}" ../message
+    done
+    for subject in "Text" "[Docs]Text" "[ Docs] Text" "[] Text" "" "[Docs]  Text"; do
+        echo "${subject}" > ../message
+        expect_exit 1 "${hook}" ../message
+    done
+}
+
 test_update_node_and_npm_pins() {
     make_project
     fake_web
