@@ -33,7 +33,7 @@ RUN install -m 0755 -d /etc/apt/keyrings && \
 # BEGIN DEBIAN PACKAGES
 RUN apt-get update && \
     apt-get install -yqq --no-install-recommends \
-        docker-ce-cli="5:28.1.0-1~debian.13~trixie" \
+        docker-ce-cli="5:29.10.2-1~debian.13~trixie" \
     && \
     apt-get autoremove && \
     apt-get clean && \
