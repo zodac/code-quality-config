@@ -98,15 +98,29 @@ move_image() {
     done
 }
 
+# The project's own image, as `owner/repository` in lower case: its release sets that version, in an example for users
+own_image() {
+    local repository="${GITHUB_REPOSITORY:-}"
+    if [[ -z "${repository}" ]]; then
+        repository="$(git remote get-url origin 2> /dev/null | sed -nE 's#^.*[:/]([^:/]+/[^/]+)$#\1#p' || true)"
+        repository="${repository%.git}"
+    fi
+    echo "${repository,,}"
+}
+
 update_images() {
-    local pin image key tags failed=0
+    local pin image key tags own failed=0
     local -a images=() keys=() pins=()
     local -A groups=()
     pinned_images
     [[ -n "${PINS}" ]] || return 0
     mapfile -t images < <(sed -E 's/:[^:@]+(@.*)?$//' <<< "${PINS}" | sort -u || true)
+    own="$(own_image)"
     for image in "${images[@]}"; do
-        if [[ -v "HOLD[${image}]" ]]; then
+        if [[ "${image}" == "${own}" ]]; then
+            echo "  ${image}: this project's own image, which its release sets"
+            continue
+        elif [[ -v "HOLD[${image}]" ]]; then
             echo "  ${image}: held by update.conf: ${HOLD[${image}]}"
             continue
         fi

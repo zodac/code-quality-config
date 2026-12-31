@@ -688,6 +688,23 @@ EOF
     grep -q ' :app:android:mine$' ../gradle-runs || fail "not the project's own task"
 }
 
+# The project's own image is set by its release, whether git or GitHub's runner says what the project is called
+test_update_leaves_own_image() {
+    make_project
+    fake_web
+    echo '  image: some/project:1.0.0' > docker-compose.yml
+    git remote add origin git@github.com:Some/Project.git
+    mkdir -p "${OVERRIDES}"
+    echo 'IMAGE_FILES=(docker-compose.yml)' > "${OVERRIDES}/update.conf"
+    git add -A
+    GITHUB_REPOSITORY="" expect_exit 0 "${UPDATE}" images
+    expect_output "some/project: this project's own image"
+    git remote remove origin
+    GITHUB_REPOSITORY=some/Project expect_exit 0 "${UPDATE}" images
+    expect_output "some/project: this project's own image"
+    expect_line docker-compose.yml "  image: some/project:1.0.0"
+}
+
 test_update_node_and_npm_pins() {
     make_project
     fake_web
