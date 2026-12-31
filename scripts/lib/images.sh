@@ -24,3 +24,12 @@ declare -gA IMAGES=(
 GOVULNCHECK_VERSION="v1.11.0"
 # shellcheck disable=SC2034
 ESLINT_VERSION="10.17.0"
+# What the shared TypeScript rules need besides ESLint
+# shellcheck disable=SC2034
+declare -ga ESLINT_PLUGINS=(
+    "@eslint/js@10.0.1"
+    "@typescript-eslint/eslint-plugin@8.79.0"
+    "@typescript-eslint/parser@8.79.0"
+    "globals@17.15.1"
+    "typescript@6.0.3" # the newest that @typescript-eslint supports
+)

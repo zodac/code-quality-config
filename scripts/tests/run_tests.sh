@@ -395,6 +395,22 @@ test_linter_workflows() {
     check_linter workflows .github/workflows/test.yml "${start}      - run: echo\n" "${start}      - runs: echo\n" 'step must run script'
 }
 
+test_linter_typescript() {
+    make_project
+    mkdir tests
+    echo '{"name":"t","version":"1.0.0","private":true}' > tests/package.json
+    echo '{"name":"t","version":"1.0.0","lockfileVersion":3,"requires":true,"packages":{"":{"name":"t","version":"1.0.0"}}}' > tests/package-lock.json
+    echo '{"compilerOptions":{"strict":true,"noEmit":true},"include":["**/*.ts"]}' > tests/tsconfig.json
+    printf 'export const a = Number("1")\n' > tests/a.ts
+    expect_exit 0 "${GATE}" typescript
+    printf 'export const a: any = Number("1")\n' > tests/a.ts
+    expect_exit 1 "${GATE}" typescript
+    expect_output "no-explicit-any"
+    # The package's own ESLint checks it
+    echo '{"name":"t","version":"1.0.0","private":true,"devDependencies":{"eslint":"1.0.0"}}' > tests/package.json
+    expect_exit 0 "${GATE}" typescript
+}
+
 test_linter_go() {
     make_project
     printf 'module example.com/app\n\ngo 1.27\n' > go.mod

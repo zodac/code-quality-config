@@ -17,4 +17,22 @@ update_tools() {
     sed -i "s|^ESLINT_VERSION=.*|ESLINT_VERSION=\"${new}\"|" scripts/lib/images.sh
     # shellcheck disable=SC2154  # in lib/images.sh
     report eslint "${ESLINT_VERSION}" "${new}"
+
+    local plugin name limit
+    # shellcheck disable=SC2154  # in lib/images.sh
+    for plugin in "${ESLINT_PLUGINS[@]}"; do
+        name="${plugin%@*}"
+        if [[ "${name}" == typescript ]]; then
+            # @typescript-eslint supports a new version of TypeScript later: `>=4.8.4 <6.1.0`
+            limit="$(curl_get https://registry.npmjs.org/@typescript-eslint%2fparser/latest | jq -r .peerDependencies.typescript | grep -oP '<\K[0-9.]+$')"
+            new="$(curl_get https://registry.npmjs.org/typescript | jq -r '.versions | keys[]' | stable_only | while IFS= read -r version; do
+                ! is_newer "${limit}" "${version}" || echo "${version}"
+            done | highest_version || true)"
+        else
+            new="$(curl_get "https://registry.npmjs.org/${name/\//%2f}/latest" | jq -r .version)"
+        fi
+        [[ "${new}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || return 1
+        sed -i "s|\"${name}@[^\"]*\"|\"${name}@${new}\"|" scripts/lib/images.sh
+        report "${name}" "${plugin##*@}" "${new}"
+    done
 }
