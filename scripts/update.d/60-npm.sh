@@ -12,7 +12,7 @@ shopt -s inherit_errexit
 
 add_update npm "npm packages" '*package-lock.json'
 
-update_playwright() {
+follow_playwright() {
     local package="${1}" current newest
     current="$(jq -r '(.dependencies + .devDependencies)["@playwright/test"] // empty' "${package}")"
     [[ "${current}" =~ ^[0-9] ]] || return 0
@@ -31,7 +31,7 @@ update_npm() {
     for lock in "${@}"; do
         dir="$(dirname "${lock}")"
         before="$(<"${lock}")"
-        update_playwright "${dir}/package.json" || warn "Playwright's version was not found"
+        follow_playwright "${dir}/package.json" || warn "Playwright's version was not found"
         # shellcheck disable=SC2154  # HOST_USER is set by common.sh
         docker run --rm --quiet -u "${HOST_USER}" -e HOME=/tmp -v "${PWD}/${dir}:/src" -w /src "${image}" \
             npm update --save --package-lock-only --ignore-scripts --no-audit --no-fund >/dev/null

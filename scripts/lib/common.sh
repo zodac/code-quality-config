@@ -24,7 +24,7 @@ OVERRIDES="code-quality-config-overrides"
 # Sources the modules in scripts/<kind>, and the project's in code-quality-config-overrides/<kind>, in the order of their file
 # names. A project's module replaces the shared one with the same file name.
 load_modules() {
-    local kind="${1}" file name
+    local kind="${1}" file name clash
     local -A modules=()
     for file in "${SHARED_DIR}/scripts/${kind}"/*.sh "${OVERRIDES}/${kind}"/*.sh; do
         [[ ! -f "${file}" ]] || modules["${file##*/}"]="${file}"
@@ -32,6 +32,11 @@ load_modules() {
     local -a names=()
     mapfile -t names < <(printf '%s\n' "${!modules[@]}" | LC_ALL=C sort || true)
     for name in "${names[@]}"; do
+        # Every module's functions are in one place, where a second one with the same name would silently replace the first
+        clash="$(sed -nE 's/^([a-zA-Z_][a-zA-Z0-9_]*)\(\) *[{(].*/\1/p' "${modules[${name}]}" | while IFS= read -r function; do
+            ! declare -F "${function}" > /dev/null || echo "${function}"
+        done || true)"
+        [[ -z "${clash}" ]] || die "${modules[${name}]} has a function whose name is taken: ${clash//$'\n'/, }"
         # shellcheck source=/dev/null  # each module is linted as a file of its own
         source "${modules[${name}]}"
     done

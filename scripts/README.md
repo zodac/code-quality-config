@@ -70,6 +70,18 @@ A change of the submodule, the overrides or the wrapper runs every step, even wi
 | `IMAGE_FILES=(paths)` | More files that pin images, as `"image:version"` or `image: image:version`. Dockerfiles always count |
 | `ACTIONS_APPLY=false` | Only reports new versions of GitHub Actions                                                          |
 
+An Android project has two more: `ANDROID_APP="app/android"`, the directory of the app, and `ANDROID_BUILD=(tasks)`, the Gradle tasks that
+must pass before a new version stays. Use the ones that CI requires. The update needs the project to be laid out as described in
+[`update.d/70-android.sh`](./update.d/70-android.sh), and in the version catalog it follows these comments, on the line above a version:
+
+| Comment                                                  | What it does                                                                       |
+|----------------------------------------------------------|------------------------------------------------------------------------------------|
+| `# @update hold`                                         | Leaves the version alone                                                           |
+| `# @update follows <version>: <artifact> -> <artifact>`  | Uses the version of the second artifact that the first one depends on              |
+| `# @update matches <version>: <artifact> -> <artifact>`  | Uses the newest version of the first that depends on the second as `<version>` has |
+
+With `UPDATE_SKIP_BUILD=true` in the environment it builds nothing, and so leaves out what only a build can prove.
+
 ### Add a step or an update
 
 Add a file to `gate.d` or `update.d`. It is a module, just like the shared ones in [`gate.d`](./gate.d) and [`update.d`](./update.d):

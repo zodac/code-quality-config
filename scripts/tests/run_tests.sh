@@ -396,6 +396,14 @@ esac'
         || fail "the Dockerfile is not as expected"
 }
 
+test_modules_cannot_share_a_function() {
+    make_project
+    mkdir -p code-quality-config-overrides/update.d
+    printf 'add_update mine "Mine"\nupdate_mine() { report a 1 2; }\nupdate_images() { :; }\n' > code-quality-config-overrides/update.d/99-mine.sh
+    expect_exit 1 "${UPDATE}" --list
+    expect_output "99-mine.sh has a function whose name is taken: update_images"
+}
+
 test_update_java() {
     make_project
     fake_web
