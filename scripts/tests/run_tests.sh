@@ -187,6 +187,15 @@ test_gate_rejects_impossible_orders() {
     expect_output "names 'nothing', which is not a step"
 }
 
+test_gate_rejects_an_empty_list() {
+    make_project
+    mkdir -p code-quality-config-overrides/gate.d
+    # shellcheck disable=SC2016  # for the module
+    printf 'add_step x "X"\nstep_x() { :; }\nLATER=()\nignores_lines x "${LATER[@]}"\n' > code-quality-config-overrides/gate.d/x.sh
+    expect_exit 1 "${GATE}"
+    expect_output "ignores_lines x has no patterns"
+}
+
 test_gate_works_from_a_subdirectory() {
     make_project
     fake_docker

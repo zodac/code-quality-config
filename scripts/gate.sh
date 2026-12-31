@@ -68,6 +68,7 @@ add_step() {
 also_runs_for() {
     local name="${1}"
     shift
+    [[ "${#}" -gt 0 ]] || die "also_runs_for ${name} names no files"
     STEP_ALSO["${name}"]="$(printf '%s\n' "${@}")"
 }
 
@@ -75,6 +76,7 @@ also_runs_for() {
 ignores_lines() {
     local name="${1}"
     shift
+    [[ "${#}" -gt 0 ]] || die "ignores_lines ${name} has no patterns"
     STEP_IGNORES["${name}"]="$(printf '%s\n' "${@}")"
 }
 
@@ -82,6 +84,7 @@ ignores_lines() {
 runs_after() {
     local name="${1}"
     shift
+    [[ "${#}" -gt 0 ]] || die "runs_after ${name} names no steps"
     STEP_AFTER["${name}"]="${*}"
 }
 
