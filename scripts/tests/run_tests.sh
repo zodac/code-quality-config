@@ -125,6 +125,68 @@ test_gate_fails_and_finishes_the_rest() {
     expect_output "❌ Failed: python"
 }
 
+make_ordered_project() {
+    make_project
+    mkdir -p code-quality-config-overrides/gate.d
+    cat > code-quality-config-overrides/gate.d/steps.sh << 'EOF'
+record() { echo "${1}" >> output.d/order; }
+for name in perf last second first other; do add_step "${name}" "${name}"; done
+runs_alone perf
+runs_after last second
+runs_after second first
+step_first() { sleep 0.3; record first; [[ ! -e output.d/fail ]]; }
+step_second() { record second; }
+step_last() { record last; }
+step_other() { trap 'record "other stopped"; exit 1' TERM; record "other starts"; sleep "$(cat output.d/other)" & wait "${!}"; record "other ends"; }
+step_perf() { record "perf starts"; sleep 0.2; record "perf ends"; }
+EOF
+    mkdir output.d
+    echo output.d >> .gitignore
+    echo 0.6 > output.d/other
+}
+
+test_gate_runs_steps_in_order() {
+    make_ordered_project
+    expect_exit 0 "${GATE}" first second last other perf
+    [[ "$(tr '\n' ',' < output.d/order)" == "other starts,first,second,last,other ends,perf starts,perf ends," ]] || fail "wrong order" "$(cat output.d/order)"
+    # A step that isn't chosen isn't waited for
+    rm output.d/order
+    expect_exit 0 "${GATE}" last
+    expect_line output.d/order last
+    # What needs a failed step doesn't run. The others do
+    rm output.d/order
+    touch output.d/fail
+    expect_exit 1 "${GATE}" first second last other perf
+    expect_output "⏹️  second: not run, as first failed"
+    expect_output "⏹️  last: not run, as second failed"
+    expect_output "❌ Failed: first (logs"
+    expect_line output.d/order "perf ends"
+    ! grep -q "second" output.d/order || fail "second ran"
+}
+
+test_gate_stops_at_a_failure() {
+    make_ordered_project
+    touch output.d/fail
+    echo 20 > output.d/other
+    SECONDS=0
+    expect_exit 1 "${GATE}" --exit-on-failure first second other perf
+    [[ "${SECONDS}" -lt 10 ]] || fail "it waited for the step that it should have stopped"
+    expect_output "⏹️  Not finished: other"
+    expect_line output.d/order "other stopped"
+    ! grep -q "perf\|second" output.d/order || fail "it started more steps" "$(cat output.d/order)"
+}
+
+test_gate_rejects_impossible_orders() {
+    make_project
+    mkdir -p code-quality-config-overrides/gate.d
+    printf 'add_step a "A"\nadd_step b "B"\nstep_a() { :; }\nstep_b() { :; }\nruns_after a b\nruns_after b a\n' > code-quality-config-overrides/gate.d/x.sh
+    expect_exit 1 "${GATE}" a b
+    expect_output "These steps wait for each other: a b"
+    echo 'runs_after a nothing' >> code-quality-config-overrides/gate.d/x.sh
+    expect_exit 1 "${GATE}" --list
+    expect_output "names 'nothing', which is not a step"
+}
+
 test_gate_works_from_a_subdirectory() {
     make_project
     fake_docker

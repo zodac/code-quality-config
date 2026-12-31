@@ -18,6 +18,8 @@
 #
 #               -a, --all       Every step that applies, even if gate.conf has CHANGED_ONLY=true (also: -f, --force)
 #               -c, --changed   Only the steps whose files changed since the last X.Y.Z tag
+#               -e, --exit-on-failure
+#                               Stop everything at the first step that fails. Otherwise the other steps still finish
 #               -l, --list      Show which steps would run, and why the others wouldn't, then stop
 #               -q, --quiet     Show only the end of a failed step's output, and where the rest is
 #               -v, --verbose   Show the output of the steps that pass too
@@ -48,7 +50,7 @@ RUN_LABEL="code-quality-gate=${$}-${RANDOM}"
 # ── For the modules ───────────────────────────────────────────────────────────
 
 STEPS=()
-declare -A STEP_TITLES=() STEP_PATHS=() STEP_ALSO=()
+declare -A STEP_TITLES=() STEP_PATHS=() STEP_ALSO=() STEP_AFTER=() STEP_ALONE=()
 
 # Adds a step: its name, what it does, and the git pathspecs of the files it is for. It runs the function step_<name>, with
 # those files as its arguments (`:` and `-` in the name become `_`). Without pathspecs it always runs, with no arguments.
@@ -68,6 +70,16 @@ also_runs_for() {
     shift
     STEP_ALSO["${name}"]="$(printf '%s\n' "${@}")"
 }
+
+# Makes a step wait for others, if those run as well. It doesn't run if one of them fails.
+runs_after() {
+    local name="${1}"
+    shift
+    STEP_AFTER["${name}"]="${*}"
+}
+
+# Makes a step wait until every other step is done, whether they passed or not, and nothing run beside it: to measure performance, for example
+runs_alone() { STEP_ALONE["${1}"]=true; }
 
 # Runs a command in a linter's image (a name in scripts/lib/images.sh, or any image), in the project's root, which is read-only.
 # A step can have more options for `docker run`, in a `local -a DOCKER_ARGS`.
@@ -111,6 +123,10 @@ DOCKER_ARGS=()
 # A setting for a step that doesn't exist is a mistake, or left over from a step that is gone: either way it does nothing
 check_settings() {
     local name
+    # shellcheck disable=SC2068  # names of steps, separated by spaces
+    for name in "${!STEP_AFTER[@]}" "${!STEP_ALONE[@]}" ${STEP_AFTER[@]}; do
+        [[ -v "STEP_TITLES[${name}]" ]] || die "A module's runs_after or runs_alone names '${name}', which is not a step (the steps are: ${STEPS[*]})"
+    done
     for name in "${!SKIP[@]}" "${!EXCLUDE[@]}" "${!RULES[@]}"; do
         [[ "${name}" == "all" && -v "EXCLUDE[all]" || "${name}" == "grype" && -v "RULES[grype]" ]] || [[ -v "STEP_TITLES[${name}]" ]] || is_group "${name}" \
             || die "${OVERRIDES}/gate.conf has a setting for '${name}', which is not a step (the steps are: ${STEPS[*]})"
@@ -204,16 +220,25 @@ run_step() {
     "step_${name}" "${FILES[@]}"
 }
 
+# Stops what is still running, and waits until each step has cleaned up after itself
+stop_steps() {
+    local step containers
+    [[ "${#STEP_OF[@]}" -gt 0 ]] || return 0
+    for step in "${!STEP_OF[@]}"; do
+        # The step's process group: everything it has started
+        kill -TERM -- "-${step}" 2>/dev/null || true
+    done
+    # Stopping the docker command doesn't always stop its container
+    containers="$(docker ps --quiet --filter "label=${RUN_LABEL}")" || containers=""
+    # shellcheck disable=SC2086  # one argument for each container
+    [[ -z "${containers}" ]] || docker rm --force ${containers} >/dev/null 2>&1 || true
+    wait "${!STEP_OF[@]}" 2>/dev/null || true
+    STEP_OF=()
+}
+
 # shellcheck disable=SC2329  # called by a trap
 clean_up() {
-    local containers
-    if [[ "${#STEP_OF[@]}" -gt 0 ]]; then
-        kill "${!STEP_OF[@]}" 2>/dev/null || true
-        # Stopping the docker command doesn't always stop its container
-        containers="$(docker ps --quiet --filter "label=${RUN_LABEL}")" || containers=""
-        # shellcheck disable=SC2086  # one argument for each container
-        [[ -z "${containers}" ]] || docker rm --force ${containers} >/dev/null 2>&1 || true
-    fi
+    stop_steps
     [[ "${KEEP_LOGS}" == true || -z "${LOG_DIR}" ]] || rm -rf "${LOG_DIR}"
 }
 
@@ -237,27 +262,91 @@ show_result() {
     echo "❌ ${step} (${seconds}s)"
 }
 
-run_steps() {
-    local step finished result started="${SECONDS}"
-    local -a failed=()
-    for step in "${@}"; do
-        run_step "${step}" > "${LOG_DIR}/${step}.log" 2>&1 &
-        STEP_OF["${!}"]="${step}"
+declare -A RESULTS=() # of the steps that have finished
+STARTED=()             # for each running step, the second it started at
+WAITING=()             # the steps still to start
+
+# Whether a step can start now. Sets BLOCKED if it never can, as a step that it needs has failed.
+can_start() {
+    local step="${1}" other
+    local -a needed=()
+    BLOCKED=""
+    if [[ -v "STEP_ALONE[${step}]" ]]; then
+        [[ "${#STEP_OF[@]}" -eq 0 ]] || return 1
+        for other in "${WAITING[@]}"; do
+            [[ -v "STEP_ALONE[${other}]" ]] || return 1
+        done
+    fi
+    read -r -a needed <<< "${STEP_AFTER[${step}]:-}"
+    for other in "${needed[@]}"; do
+        [[ " ${TO_RUN[*]} " == *" ${other} "* ]] || continue
+        if [[ "${RESULTS[${other}]:-0}" -ne 0 ]]; then BLOCKED="${other}"; fi
+        [[ -v "RESULTS[${other}]" ]] || return 1
     done
+    # Another that must be alone has just started
+    for other in "${STEP_OF[@]}"; do
+        [[ ! -v "STEP_ALONE[${other}]" ]] || return 1
+    done
+}
+
+# Starts every step that can. Steps have a process group of their own (set -m), so that all of what they started can be stopped
+start_steps() {
+    local step progress=true
+    local -a waiting=()
+    while [[ "${progress}" == true ]]; do
+        progress=false
+        waiting=("${WAITING[@]}")
+        for step in "${waiting[@]}"; do
+            can_start "${step}" || continue
+            mapfile -t WAITING < <(printf '%s\n' "${WAITING[@]}" | grep -vxF -- "${step}" || true)
+            if [[ -n "${BLOCKED}" ]]; then
+                echo "⏹️  ${step}: not run, as ${BLOCKED} failed"
+                RESULTS["${step}"]=1
+                NOT_RUN+=("${step}")
+                progress=true
+                continue
+            fi
+            set -m
+            run_step "${step}" > "${LOG_DIR}/${step}.log" 2>&1 < /dev/null &
+            set +m
+            STEP_OF["${!}"]="${step}"
+            STARTED["${!}"]="${SECONDS}"
+        done
+    done
+}
+
+run_steps() {
+    local step finished result
+    local -a failed=()
+    TO_RUN=("${@}")
+    WAITING=("${@}")
+    NOT_RUN=()
+    start_steps
     while [[ "${#STEP_OF[@]}" -gt 0 ]]; do
         finished=""
         result=0
         wait -n -p finished "${!STEP_OF[@]}" || result="${?}"
         step="${STEP_OF[${finished}]}"
         unset "STEP_OF[${finished}]"
-        show_result "${step}" "${result}" "$((SECONDS - started))"
-        [[ "${result}" -eq 0 ]] || failed+=("${step}")
+        RESULTS["${step}"]="${result}"
+        show_result "${step}" "${result}" "$((SECONDS - STARTED[finished]))"
+        if [[ "${result}" -ne 0 ]]; then
+            failed+=("${step}")
+            if [[ "${FAIL_FAST}" == true ]]; then
+                NOT_RUN+=("${STEP_OF[@]}" "${WAITING[@]}")
+                stop_steps
+                break
+            fi
+        fi
+        start_steps
     done
     if [[ "${#failed[@]}" -gt 0 ]]; then
         KEEP_LOGS=true
+        [[ "${#NOT_RUN[@]}" -eq 0 ]] || echo "⏹️  Not finished: ${NOT_RUN[*]}"
         echo "❌ Failed: ${failed[*]} (logs: ${LOG_DIR})" >&2
         return 1
     fi
+    [[ "${#WAITING[@]}" -eq 0 ]] || die "These steps wait for each other: ${WAITING[*]}"
     echo "✅ Passed: ${*}"
 }
 
@@ -267,6 +356,7 @@ usage() {
     sed -n '/^# Description:/,/^# Exit codes:/p' "${BASH_SOURCE[0]}" | sed '$d; s/^# \{0,1\}//'
 }
 
+FAIL_FAST=false
 LIST=false
 QUIET=false
 VERBOSE=false
@@ -278,6 +368,7 @@ while [[ "${#}" -gt 0 ]]; do
     case "${1}" in
         -a | --all | -f | --force) changed_only=false ;;
         -c | --changed) changed_only=true ;;
+        -e | --exit-on-failure) FAIL_FAST=true ;;
         -l | --list) LIST=true ;;
         -q | --quiet) QUIET=true ;;
         -v | --verbose) VERBOSE=true ;;

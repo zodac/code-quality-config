@@ -100,10 +100,14 @@ step_sql() {
   pathspecs it always runs. In the function's name, `:` and `-` become `_`.
 - `also_runs_for <name> <pathspec...>` names more files whose changes must run the step again, for `CHANGED_ONLY`.
 - `add_update <name> <title> [pathspec...]` does the same for the updater, with `update_<name>`.
+- `runs_after <name> <step...>` makes a step wait for others, if those run too. If one of them fails, it doesn't run.
+- `runs_alone <name>` runs a step when all others are done, with nothing beside it: for performance tests, for example.
 - Any `docker run` options that a step needs for `run_image` go in a `local -a DOCKER_ARGS`.
 - `project_image golang -trixie` is the version of Go in the project's Dockerfiles, with that suffix. `node` works too.
 - `cache_dir <name>` is a directory that is kept between runs.
 - The function runs from the root of the project, and stops at its first command that fails.
+- When the gate is stopped, or fails with `--exit-on-failure`, everything that a step has started gets a TERM signal, and has the time to
+  clean up.
 - Steps run at the same time as each other, so they can't share a container's name or a build directory. Updates run one at a time, in
   the order of their file names.
 
