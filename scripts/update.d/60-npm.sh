@@ -50,8 +50,23 @@ move_pins() {
     done < <(jq -r '(.dependencies // {}) + (.devDependencies // {}) | to_entries[] | select(.value | test("^[0-9]+[.][0-9]+[.][0-9]+$")) | "\(.key) \(.value)"' "${package}" || true)
 }
 
+# Reports the packages whose newest version was not used: a new major, or one that package.json pins. Not with `npm outdated`, which finds
+# nothing unless the packages are installed.
+note_newer() {
+    local lock="${1}" name current latest
+    while read -r name current; do
+        if ! latest="$(curl_get "https://registry.npmjs.org/${name/\//%2f}/latest" | jq -er .version)"; then
+            warn "${name}: its newest version was not found"
+        elif ! is_prerelease "${latest}" && is_newer "${latest}" "${current}"; then
+            note "${name}: new version ${latest} (now ${current})"
+        fi
+    done < <(jq -r '.packages as $all | $all[""] | ((.dependencies // {}) + (.devDependencies // {})) | keys[]
+        | . as $name | $all["node_modules/" + $name] | select(.link | not) | select((.resolved // "https://registry.npmjs.org/") | startswith("https://registry.npmjs.org/"))
+        | "\($name) \(.version)"' "${lock}" || true)
+}
+
 update_npm() {
-    local lock dir image before name old new latest outdated
+    local lock dir image before name old new
     image="$(project_image node)"
     for lock in "${@}"; do
         dir="$(dirname "${lock}")"
@@ -67,10 +82,6 @@ update_npm() {
             report "${name}" "${old}" "${new}"
         done < <(jq -r '.packages as $all | $all[""] | ((.dependencies // {}) + (.devDependencies // {})) | keys[]
             | "\(.) \($all["node_modules/" + .].version)"' "${lock}" || true)
-        # It exits with 1 when it finds any
-        outdated="$(docker run --rm --quiet -u "${HOST_USER}" -e HOME=/tmp -v "${PWD}/${dir}:/src:ro" -w /src "${image}" npm outdated --json || true)"
-        while read -r name new latest; do
-            [[ -z "${name}" ]] || note "${name}: new version ${latest} (now ${new})"
-        done < <(jq -r 'to_entries[] | select(.value.wanted != .value.latest) | "\(.key) \(.value.wanted) \(.value.latest)"' <<< "${outdated}" || true)
+        note_newer "${lock}"
     done
 }

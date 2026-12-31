@@ -563,13 +563,14 @@ test_update_java() {
 test_update_node_and_npm_pins() {
     make_project
     fake_web
-    fake docker 'if [[ "$*" == *outdated* ]]; then echo "{}"; fi'
+    fake docker ':'
     mkdir -p .github/workflows "${OVERRIDES}"
     printf 'FROM node:26.15.1-alpine\nRUN npx playwright@1.60.0 install-deps\n' > Dockerfile
     printf "          node-version: '26.1.0'\n          node-version: 26\n" > .github/workflows/test.yml
     printf '{\n  "devDependencies": {\n    "@a/b": "1.2.3",\n    "c": "^1.0.0",\n    "@playwright/test": "1.66.1"\n  }\n}\n' > package.json
     echo '{"packages":{"":{"devDependencies":{"@a/b":"1.2.3"}},"node_modules/@a/b":{"version":"1.2.3"}}}' > package-lock.json
     echo '{"version":"1.66.1"}' > ../web/registry_npmjs_org_playwright_test_latest
+    echo '{"version":"1.4.0"}' > ../web/registry_npmjs_org_a_2fb_latest
     # Not the pre-release, the withdrawn one, the one above latest, or the new major
     echo '{"dist-tags":{"latest":"1.4.0"},"versions":{"1.2.3":{},"1.3.0":{},"1.4.0-rc.1":{},"1.4.0":{"deprecated":"broken"},"1.5.0":{},"2.0.0":{}}}' \
         > ../web/registry_npmjs_org_a_2fb
@@ -578,6 +579,7 @@ test_update_node_and_npm_pins() {
     expect_line .github/workflows/test.yml "          node-version: 26"
     expect_line Dockerfile "RUN npx playwright@1.66.1 install-deps"
     expect_line package.json '    "@a/b": "1.2.3",'
+    expect_output "@a/b: new version 1.4.0 (now 1.2.3)"
     echo 'NPM_PINS=true' > "${OVERRIDES}/update.conf"
     expect_exit 0 "${UPDATE}" npm
     expect_line package.json '    "@a/b": "1.3.0",'
