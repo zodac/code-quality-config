@@ -1,0 +1,29 @@
+name: Lint
+
+on:
+  # Publish calls this for every push that it releases, so only what it ignores is left to do here
+  push:
+    branches: [ master ]
+    paths:
+      - ".devcontainer/**"
+      - ".github/workflows/lint.yml"
+      - ".github/workflows/monthly_version_update.yml"
+      - "README.md"
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  gate:
+    name: Lint and Test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7.0.1
+
+      - name: Run the gate
+        run: .github/scripts/lint_and_tests.sh

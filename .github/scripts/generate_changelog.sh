@@ -47,7 +47,7 @@ while IFS= read -r line || [ -n "${line}" ]; do
 done <"${tmp_commits}"
 
 # Sort categories alphabetically
-categories_sorted=$(awk -F'|' '{print $1}' "${categories_tmp}" | sort -u)
+categories_sorted=$(awk -F'|' '{print $1}' "${categories_tmp}" | sort -u || true)
 
 # Build changelog
 {

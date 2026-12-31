@@ -1,0 +1,301 @@
+#!/bin/bash
+# ------------------------------------------------------------------------------
+# Script Name:  gate.sh
+#
+# Description:  Runs every check that applies to the project. The checks ("steps") are the modules in scripts/gate.d, plus
+#               the project's own in code-quality-config-overrides/gate.d. A step runs if the project has files for it, and
+#               the project hasn't skipped it in code-quality-config-overrides/gate.conf.
+#
+#               The steps are independent, so they all run at the same time. A step that passes is one line; a step that
+#               fails shows its output, and the others still finish.
+#
+#               scripts/README.md explains how a project configures, extends or replaces the steps.
+#
+# Usage:        code-quality-config/scripts/gate.sh [option...] [step...]
+#
+#               Steps are separated by spaces or commas. `docker` is every step whose name starts with `docker:`. A step
+#               that is named runs even if gate.conf skips it, or if nothing changed. Default: every step that applies.
+#
+#               -a, --all       Every step that applies, even if gate.conf has CHANGED_ONLY=true (also: -f, --force)
+#               -c, --changed   Only the steps whose files changed since the last X.Y.Z tag
+#               -l, --list      Show which steps would run, and why the others wouldn't, then stop
+#               -q, --quiet     Show only the end of a failed step's output, and where the rest is
+#               -v, --verbose   Show the output of the steps that pass too
+#               -h, --help      Show this text
+#
+# Environment:  GATE_LOG_DIR    (optional) keep every step's log here. By default only those of a failed run are kept
+#
+# Requirements: bash 5.1+, docker, git, GNU coreutils
+#
+# Exit codes:   0 - everything that ran has passed
+#               1 - a step failed, or the arguments or settings are wrong
+#               130 - interrupted
+# ------------------------------------------------------------------------------
+
+# SC2310: the functions called in conditions here only answer yes or no, and stop the script themselves if they can't tell
+# shellcheck disable=SC2310
+set -euo pipefail
+shopt -s inherit_errexit
+
+# shellcheck source=lib/common.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh"
+# shellcheck source=lib/images.sh
+source "${SHARED_DIR}/scripts/lib/images.sh"
+
+QUIET_LINES=40 # of a failed step's log
+RUN_LABEL="code-quality-gate=${$}-${RANDOM}"
+
+# ── For the modules ───────────────────────────────────────────────────────────
+
+STEPS=()
+declare -A STEP_TITLES=() STEP_PATHS=()
+
+# Adds a step: its name, what it does, and the git pathspecs of the files it is for. It runs the function step_<name>, with
+# those files as its arguments (`:` and `-` in the name become `_`). Without pathspecs it always runs, with no arguments.
+add_step() {
+    local name="${1}" title="${2}"
+    shift 2
+    [[ "${name}" =~ ^[a-z0-9-]+(:[a-z0-9-]+)?$ ]] || die "'${name}' is not a valid name for a step"
+    [[ ! -v "STEP_TITLES[${name}]" ]] || die "Two modules add the step '${name}'"
+    STEPS+=("${name}")
+    STEP_TITLES["${name}"]="${title}"
+    STEP_PATHS["${name}"]="$(printf '%s\n' "${@}")"
+}
+
+# Runs a command in a linter's image (a name in scripts/lib/images.sh, or any image), in the project's root, which is read-only
+run_image() {
+    local image="${IMAGES[${1}]:-${1}}"
+    shift
+    docker run --rm --init --quiet --label "${RUN_LABEL}" -v "${REPO_ROOT}:/repo:ro" -w /repo "${image}" "${@}"
+}
+
+# The rules file for a step: the project's (RULES in gate.conf) or else the shared one, whose path in this repository is given
+rules_for() {
+    local file="${RULES[${1}]:-${SHARED}/${2}}"
+    [[ -f "${file}" ]] || die "The rules for '${1}' are missing: ${file}"
+    echo "${file}"
+}
+
+# ── The project's settings ────────────────────────────────────────────────────
+
+declare -A SKIP=() EXCLUDE=() RULES=()
+CHANGED_ONLY=false
+
+# A setting for a step that doesn't exist is a mistake, or left over from a step that is gone: either way it does nothing
+check_settings() {
+    local name
+    for name in "${!SKIP[@]}" "${!EXCLUDE[@]}" "${!RULES[@]}"; do
+        [[ "${name}" == "all" && -v "EXCLUDE[all]" ]] || [[ -v "STEP_TITLES[${name}]" ]] || is_group "${name}" \
+            || die "${OVERRIDES}/gate.conf has a setting for '${name}', which is not a step (the steps are: ${STEPS[*]})"
+    done
+    for name in "${!SKIP[@]}"; do
+        [[ -n "${SKIP[${name}]}" ]] || die "${OVERRIDES}/gate.conf skips '${name}' without a reason: SKIP[${name}]=\"<why>\""
+    done
+}
+
+is_group() {
+    [[ " ${STEPS[*]}" == *" ${1}:"* ]]
+}
+
+# ── Which steps to run ────────────────────────────────────────────────────────
+
+# Sets PATHS to a step's pathspecs, with what gate.conf excludes. Empty if the step isn't about files
+paths_of() {
+    local step="${1}" pattern
+    local -a excluded=()
+    PATHS=()
+    [[ -n "${STEP_PATHS[${step}]}" ]] || return 0
+    mapfile -t PATHS <<< "${STEP_PATHS[${step}]}"
+    read -r -d '' -a excluded <<< "${EXCLUDE[all]:-} ${EXCLUDE[${step%%:*}]:-} ${EXCLUDE[${step}]:-}" || true
+    for pattern in "${excluded[@]}"; do
+        PATHS+=(":(exclude)${pattern}")
+    done
+}
+
+# The newest release of the project, or nothing if it has none
+last_release() {
+    git tag --list --sort=-version:refname | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1 || true
+}
+
+# Whether anything that matches the pathspecs has changed since a commit, committed or not
+has_changed() {
+    local since="${1}" changed
+    shift
+    changed="$(git diff --name-only "${since}" -- "${@}" && git ls-files --others --exclude-standard -- "${@}")" \
+        || die "git could not tell what changed since ${since}"
+    [[ -n "${changed}" ]]
+}
+
+declare -A REASONS=() # why a step won't run; not set if it will
+
+decide() {
+    local step since=""
+    if [[ "${CHANGED_ONLY}" == true && "${SHARED}" != "." ]]; then
+        since="$(last_release)"
+        # A change of the rules, of a linter's version or of the settings can affect any file
+        if [[ -n "${since}" ]] && has_changed "${since}" "${SHARED}" "${OVERRIDES}" .github/scripts/lint_and_tests.sh; then
+            since=""
+        fi
+    fi
+    for step in "${STEPS[@]}"; do
+        paths_of "${step}"
+        if [[ "${#PATHS[@]}" -gt 0 ]]; then
+            find_files "${PATHS[@]}"
+            if [[ "${#FILES[@]}" -eq 0 ]]; then
+                REASONS["${step}"]="no files for it"
+                continue
+            fi
+        fi
+        if [[ "${#CHOSEN[@]}" -gt 0 ]]; then
+            [[ -v "CHOSEN[${step}]" || -v "CHOSEN[${step%%:*}]" ]] || REASONS["${step}"]="not chosen"
+        elif [[ -v "SKIP[${step}]" || -v "SKIP[${step%%:*}]" ]]; then
+            REASONS["${step}"]="skipped by gate.conf: ${SKIP[${step}]:-${SKIP[${step%%:*}]:-}}"
+        elif [[ -n "${since}" && "${#PATHS[@]}" -gt 0 ]] && ! has_changed "${since}" "${PATHS[@]}"; then
+            REASONS["${step}"]="nothing changed since ${since}"
+        fi
+    done
+}
+
+# ── Running them ──────────────────────────────────────────────────────────────
+
+declare -A STEP_OF=() # the process of each running step
+LOG_DIR=""
+KEEP_LOGS=false
+
+# Called in a subshell of its own, so that `set -e` stops a step at its first failure but not the others
+run_step() {
+    set -e
+    local name="${1//[:-]/_}"
+    FILES=()
+    paths_of "${1}"
+    [[ "${#PATHS[@]}" -eq 0 ]] || find_files "${PATHS[@]}"
+    "step_${name}" "${FILES[@]}"
+}
+
+# shellcheck disable=SC2329  # called by a trap
+clean_up() {
+    local containers
+    if [[ "${#STEP_OF[@]}" -gt 0 ]]; then
+        kill "${!STEP_OF[@]}" 2>/dev/null || true
+        # Stopping the docker command doesn't always stop its container
+        containers="$(docker ps --quiet --filter "label=${RUN_LABEL}")" || containers=""
+        # shellcheck disable=SC2086  # one argument for each container
+        [[ -z "${containers}" ]] || docker rm --force ${containers} >/dev/null 2>&1 || true
+    fi
+    [[ "${KEEP_LOGS}" == true || -z "${LOG_DIR}" ]] || rm -rf "${LOG_DIR}"
+}
+
+show_result() {
+    local step="${1}" result="${2}" seconds="${3}" log="${LOG_DIR}/${1}.log"
+    if [[ "${result}" -eq 0 ]]; then
+        if [[ "${VERBOSE}" == true ]]; then
+            echo "── ${step} ──"
+            cat "${log}"
+        fi
+        echo "✅ ${step} (${seconds}s)"
+        return 0
+    fi
+    if [[ "${QUIET}" == true ]]; then
+        echo "── ${step}: the last ${QUIET_LINES} lines of ${log} ──"
+        tail -n "${QUIET_LINES}" "${log}"
+    else
+        echo "── ${step} ──"
+        cat "${log}"
+    fi
+    echo "❌ ${step} (${seconds}s)"
+}
+
+run_steps() {
+    local step finished result started="${SECONDS}"
+    local -a failed=()
+    for step in "${@}"; do
+        run_step "${step}" > "${LOG_DIR}/${step}.log" 2>&1 &
+        STEP_OF["${!}"]="${step}"
+    done
+    while [[ "${#STEP_OF[@]}" -gt 0 ]]; do
+        finished=""
+        result=0
+        wait -n -p finished "${!STEP_OF[@]}" || result="${?}"
+        step="${STEP_OF[${finished}]}"
+        unset "STEP_OF[${finished}]"
+        show_result "${step}" "${result}" "$((SECONDS - started))"
+        [[ "${result}" -eq 0 ]] || failed+=("${step}")
+    done
+    if [[ "${#failed[@]}" -gt 0 ]]; then
+        KEEP_LOGS=true
+        echo "❌ Failed: ${failed[*]} (logs: ${LOG_DIR})" >&2
+        return 1
+    fi
+    echo "✅ Passed: ${*}"
+}
+
+# ── Entry point ───────────────────────────────────────────────────────────────
+
+usage() {
+    sed -n '/^# Description:/,/^# Exit codes:/p' "${BASH_SOURCE[0]}" | sed '$d; s/^# \{0,1\}//'
+}
+
+LIST=false
+QUIET=false
+VERBOSE=false
+changed_only="" # from the options, which win over gate.conf
+declare -A CHOSEN=()
+
+names=()
+while [[ "${#}" -gt 0 ]]; do
+    case "${1}" in
+        -a | --all | -f | --force) changed_only=false ;;
+        -c | --changed) changed_only=true ;;
+        -l | --list) LIST=true ;;
+        -q | --quiet) QUIET=true ;;
+        -v | --verbose) VERBOSE=true ;;
+        -h | --help)
+            usage
+            exit 0
+            ;;
+        -*) die "Unknown option '${1}' (see --help)" ;;
+        *)
+            IFS=', ' read -r -a more <<< "${1}"
+            names+=("${more[@]}")
+            ;;
+    esac
+    shift
+done
+
+load_modules gate.d
+load_settings gate.conf
+check_settings
+CHANGED_ONLY="${changed_only:-${CHANGED_ONLY}}"
+
+for name in "${names[@]}"; do
+    [[ -v "STEP_TITLES[${name}]" ]] || is_group "${name}" || die "Unknown step '${name}' (the steps are: ${STEPS[*]})"
+    CHOSEN["${name}"]=true
+done
+
+decide
+to_run=()
+for step in "${STEPS[@]}"; do
+    if [[ ! -v "REASONS[${step}]" ]]; then
+        to_run+=("${step}")
+        [[ "${LIST}" == false ]] || echo "▶  ${step}: ${STEP_TITLES[${step}]}"
+    elif [[ "${LIST}" == true || "${REASONS[${step}]}" == skipped* || "${#CHOSEN[@]}" -gt 0 && "${REASONS[${step}]}" == "no files"* ]]; then
+        [[ "${LIST}" == false && "${#CHOSEN[@]}" -gt 0 && ! -v "CHOSEN[${step}]" ]] || echo "⏭️  ${step}: ${REASONS[${step}]}"
+    fi
+done
+[[ "${LIST}" == false ]] || exit 0
+if [[ "${#to_run[@]}" -eq 0 ]]; then
+    echo "✅ Nothing to check"
+    exit 0
+fi
+
+trap clean_up EXIT
+trap 'echo "❌ Interrupted" >&2; exit 130' INT TERM
+if [[ -n "${GATE_LOG_DIR:-}" ]]; then
+    LOG_DIR="${GATE_LOG_DIR}"
+    KEEP_LOGS=true
+    mkdir -p "${LOG_DIR}"
+else
+    LOG_DIR="$(mktemp -d "${TMPDIR:-/tmp}/gate-${REPO_ROOT##*/}.XXXXXX")"
+fi
+echo "Checking: ${to_run[*]}"
+run_steps "${to_run[@]}"

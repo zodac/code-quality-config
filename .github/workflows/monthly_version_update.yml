@@ -49,10 +49,14 @@ jobs:
         run: |
           if [ -z "$(git status --porcelain)" ]; then
             echo "No changes to commit"
-            echo "has_changes=false" >> $GITHUB_ENV
+            echo "has_changes=false" >> "${GITHUB_ENV}"
           else
-            echo "has_changes=true" >> $GITHUB_ENV
+            echo "has_changes=true" >> "${GITHUB_ENV}"
           fi
+
+      - name: Run the gate with the new versions
+        if: env.has_changes == 'true'
+        run: .github/scripts/lint_and_tests.sh
 
       - name: Commit changes
         id: change_commit

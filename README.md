@@ -2,7 +2,9 @@
 
 ## Overview
 
-Contains the configuration files for various code quality tools for different languages/formats.
+Contains the configuration files for various code quality tools for different languages/formats, and the scripts that run them:
+
+- [Gate and updater](./scripts/README.md): how a project uses the scripts, and how it extends or overrides them
 
 ## Tools
 

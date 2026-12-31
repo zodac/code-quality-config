@@ -5,7 +5,7 @@ on:
     branches: [ master ]
     paths-ignore:
       - ".devcontainer/**"
-      - ".github/workflows/documentation.yml"
+      - ".github/workflows/lint.yml"
       - ".github/workflows/monthly_version_update.yml"
       - "README.md"
   workflow_dispatch:
@@ -15,7 +15,14 @@ permissions:
   actions: write
 
 jobs:
+  # Every project takes its linters, rules and scripts from a release, so nothing is released that doesn't pass them itself
+  lint:
+    uses: ./.github/workflows/lint.yml
+    permissions:
+      contents: read
+
   publish:
+    needs: lint
     runs-on: ubuntu-latest
     env:
       changelog_content: ""
@@ -40,7 +47,7 @@ jobs:
         run: |
           version=$(cat VERSION)
           echo "Using version: ${version}"
-          echo "version=${version}" >> $GITHUB_OUTPUT
+          echo "version=${version}" >> "${GITHUB_OUTPUT}"
 
       - name: Get previous tag
         id: prev_tag
@@ -55,7 +62,7 @@ jobs:
             PREV_TAG=""
           fi
 
-          echo "prev_tag=${PREV_TAG}" >> $GITHUB_OUTPUT
+          echo "prev_tag=${PREV_TAG}" >> "${GITHUB_OUTPUT}"
 
       - name: Generate categorized changelog
         id: changelog

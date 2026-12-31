@@ -24,16 +24,21 @@ RUN apt-get update && \
 # END DEBIAN PACKAGES
 
 # Install docker
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 RUN install -m 0755 -d /etc/apt/keyrings && \
     curl -fsSL https://download.docker.com/linux/debian/gpg | gpg --dearmor -o /etc/apt/keyrings/docker.gpg && \
     chmod a+r /etc/apt/keyrings/docker.gpg && \
     echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.gpg] https://download.docker.com/linux/debian $(. /etc/os-release && echo "$VERSION_CODENAME") stable" > /etc/apt/sources.list.d/docker.list && \
-    apt-get update && apt-get install -yqq --no-install-recommends \
-    docker-ce-cli="5:28.1.0-1~debian.13~trixie" \
+    rm -rf /var/lib/apt/lists/*
+# BEGIN DEBIAN PACKAGES
+RUN apt-get update && \
+    apt-get install -yqq --no-install-recommends \
+        docker-ce-cli="5:28.1.0-1~debian.13~trixie" \
     && \
     apt-get autoremove && \
     apt-get clean && \
     rm -rf /var/lib/apt/lists/*
+# END DEBIAN PACKAGES
 
 # Copy bash profile files to the environment
 COPY ./.devcontainer/config/.bashrc ./.devcontainer/config/.bash_completion /root/

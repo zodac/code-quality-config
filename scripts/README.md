@@ -1,0 +1,114 @@
+# Gate and updater
+
+Two scripts that every project shares, so that a project doesn't need its own:
+
+- [`gate.sh`](./gate.sh) runs every lint and check that applies to the project.
+- [`update.sh`](./update.sh) moves every version that the project pins to the newest one.
+
+Both look at what is in the project, and do only what it needs: a project without Python files has no Python lint. The versions of the
+linters are in [`lib/images.sh`](./lib/images.sh), next to the rules, so a project gets both by moving to a new tag of this repository.
+
+`--help` explains the options of each script. `--list` shows what would run in the project, what wouldn't, and why.
+
+## Add them to a project
+
+1. Add this repository as a submodule named `code-quality-config`, on its newest tag.
+2. Add the two wrappers, which give the CI, git hooks and people one place to call:
+
+   ```bash
+   #!/bin/bash
+   # .github/scripts/lint_and_tests.sh: the gate. See code-quality-config/scripts/README.md.
+   set -euo pipefail
+   cd "$(dirname "${BASH_SOURCE[0]}")/../.."
+   exec code-quality-config/scripts/gate.sh "${@}"
+   ```
+
+   `.github/scripts/update_dependency_versions.sh` is the same, with `update.sh`.
+
+3. Run `.github/scripts/lint_and_tests.sh --list`, and then without `--list`.
+4. If a step fails on old code that can't be fixed now, skip it in `gate.conf` with the reason (see below).
+
+A workflow needs `submodules: true` in its checkout.
+
+## Change what they do
+
+Everything about one project is in its `code-quality-config-overrides` directory. Copy what you need from
+[`examples`](./examples/code-quality-config-overrides):
+
+```text
+code-quality-config-overrides/
+├── README.md      why the project differs
+├── gate.conf      settings of the gate
+├── gate.d/        steps of the project's own
+├── update.conf    settings of the updater
+└── update.d/      updates of the project's own
+```
+
+Rules files that the project has of its own (Checkstyle suppressions, for example) belong there too.
+
+### Settings of the gate
+
+`gate.conf` is Bash. A name that isn't a step is an error, so a setting can't be left behind unnoticed.
+
+| Setting                  | What it does                                                                              |
+|--------------------------|-------------------------------------------------------------------------------------------|
+| `SKIP[step]="why"`       | Doesn't run the step, and says so on every run. Naming the step still runs it             |
+| `EXCLUDE[step]="path/*"` | Leaves files out: git pathspecs separated by spaces. `EXCLUDE[all]` is for every step     |
+| `RULES[step]="file"`     | Uses the project's rules instead of the shared ones                                       |
+| `CHANGED_ONLY=true`      | Runs only the steps whose files changed since the last `X.Y.Z` tag. `--all` runs them all |
+
+A change of the submodule, the overrides or the wrapper runs every step, even with `CHANGED_ONLY`.
+
+### Settings of the updater
+
+| Setting               | What it does                                                                         |
+|-----------------------|--------------------------------------------------------------------------------------|
+| `SKIP[update]="why"`  | Doesn't run the update, and says so                                                  |
+| `HOLD[name]="why"`    | Leaves one Docker image or GitHub Action alone                                       |
+| `IMAGE_FILES=(paths)` | More files that pin images, as `"image:version"` in quotes. Dockerfiles always count |
+| `ACTIONS_APPLY=false` | Only reports new versions of GitHub Actions                                          |
+
+### Add a step or an update
+
+Add a file to `gate.d` or `update.d`. It is a module, just like the shared ones in [`gate.d`](./gate.d) and [`update.d`](./update.d):
+
+```bash
+# shellcheck shell=bash
+add_step sql "Checks the migrations" '*.sql'
+
+step_sql() {
+    run_image example/sql-linter:1.2.3 lint "${@}"
+}
+```
+
+- `add_step <name> <title> [pathspec...]` adds a step that runs `step_<name>`, with the files that match as its arguments. Without
+  pathspecs it always runs. In the function's name, `:` and `-` become `_`.
+- `add_update <name> <title> [pathspec...]` does the same for the updater, with `update_<name>`.
+- The function runs from the root of the project, and stops at its first command that fails.
+- Steps run at the same time as each other, so they can't share a container's name or a build directory. Updates run one at a time, in
+  the order of their file names.
+
+| For steps                     | What it does                                               |
+|-------------------------------|------------------------------------------------------------|
+| `run_image <image> <args...>` | Runs a container in the project, which is read-only to it  |
+| `rules_for <step> <file>`     | The project's rules file (`RULES`), or else the shared one |
+
+| For updates                          | What it does                                                                   |
+|--------------------------------------|--------------------------------------------------------------------------------|
+| `report <name> <old> <new>`          | Prints the version, and adds it to the summary if it changed                   |
+| `note <text>`                        | Records a new version that was found but not applied                           |
+| `replace_text <old> <new> <file...>` | Replaces a text, but not where it is part of a longer version                  |
+| `latest_release <owner/repo>`        | The tag of a GitHub repository's latest stable release                         |
+| `image_tags <image>`                 | Every tag of a Docker image                                                    |
+| `add_check <function>`               | A check of the result, which fails the whole run: for versions that must match |
+
+### Replace a step or an update
+
+A file with the same name as a shared module replaces it: `gate.d/python.sh` in the project is used instead of `scripts/gate.d/python.sh`.
+Prefer a setting where one will do, as a replacement no longer gets the improvements made here.
+
+## Change the scripts themselves
+
+Every push to `master` that isn't only documentation is a release, which all projects then get. So the gate here also runs
+[`tests/run_tests.sh`](./tests/run_tests.sh), and nothing is released if it fails. A check that would fail in projects that pass today needs
+a `SKIP` in each of them, in the same change that moves them to the new tag.
