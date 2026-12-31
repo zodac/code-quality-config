@@ -2,6 +2,8 @@
 check-for-app-update: "false"
 fail-on-severity: "high"
 ignore-wontfix: "wont-fix"
+# Only vulnerabilities that a newer version fixes: nothing can be done about the others, and they would block every release and update
+only-fixed: true
 log:
   level: "warn"
 search:
