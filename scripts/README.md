@@ -56,7 +56,7 @@ Rules files that the project has of its own (Checkstyle suppressions, for exampl
 | `EXCLUDE[step]="path/*"` | Leaves files out: git pathspecs separated by spaces. `EXCLUDE[all]` is for every step             |
 | `RULES[step]="file"`     | Uses the project's rules instead of the shared ones                                               |
 | `CHANGED_ONLY=true`      | Runs only the steps whose files changed since the last `X.Y.Z` tag. `--all` runs them all         |
-| `MAVEN_GOALS=(goals)`    | What the `java` step runs. Default: `clean verify -Dall`, for the linters and tests of parent-pom |
+| `MAVEN_GOALS=(goals)`    | What the `java` step runs. Default: `clean install -Dall`, as parent-pom lints in `install` too   |
 | `GO_FLAGS="-tags=x"`     | More of Go's flags, for the Go steps                                                              |
 
 A change of the submodule, the overrides (but not their Markdown) or the wrapper runs every step, even with `CHANGED_ONLY`.

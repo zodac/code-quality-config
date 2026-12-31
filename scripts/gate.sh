@@ -127,7 +127,7 @@ CHANGED_ONLY=false
 # shellcheck disable=SC2034  # used by gate.d/go.sh
 GO_FLAGS="" # more of Go's flags, such as build tags
 # shellcheck disable=SC2034  # used by gate.d/java.sh
-MAVEN_GOALS=(clean verify -Dall)
+MAVEN_GOALS=(clean install -Dall) # not verify: parent-pom runs PMD, SpotBugs, Javadoc and the mutation tests in the install phase
 DOCKER_ARGS=()
 
 # A setting for a step that doesn't exist is a mistake, or left over from a step that is gone: either way it does nothing
