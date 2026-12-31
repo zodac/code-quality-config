@@ -59,7 +59,7 @@ install_sdk_package() {
 # leaving it behind freezes most of the catalog. It is adopted the same way as a JDK major: for each
 # newer stable Android platform (newest first), install it, set compileSdk, and build + unit-test the
 # project exactly as committed; the first that passes is kept, and written into ai-sandbox-configuration/Dockerfile's
-# SDK package install + its check (the workflows pin no platform - .github/scripts/android_sdk_packages.sh
+# SDK package install + its check (the workflows pin no platform - android/ci/sdk_packages.sh
 # reads it from gradle/android-sdk.properties at run time). Runs FIRST, before any dependency moves, so a failure is the platform's alone - and so the
 # catalog step then vets libraries against the new value.
 #
@@ -157,7 +157,7 @@ update_compile_sdk() {
         echo "    Building..."
         if run_gradle_build; then
             # The sandbox's platform pin, whatever era its name is from (android-35, android-37.0,
-            # android-36.1). The workflows pin none - they ask .github/scripts/android_sdk_packages.sh,
+            # android-36.1). The workflows pin none - they ask android/ci/sdk_packages.sh,
             # which reads gradle/android-sdk.properties.
             sed -i -E "s#platforms([;/])android-[0-9]+(\\.[0-9]+)?([^0-9.a-z-]|$)#platforms\\1${package}\\3#g
                 s#^(ARG ANDROID_PLATFORM=)[0-9.]+#\\1${package#android-}#" "${ANDROID_SANDBOX}"
@@ -179,7 +179,7 @@ update_compile_sdk() {
 # An app here compiles no native code: the NDK only extracts the symbol tables of the native libraries that AndroidX ships
 # (`debugSymbolLevel` in the release build type, which puts them in the App Bundle for Play) and strips those libraries. So the proof is
 # exactly that, without a warning. It is written into ai-sandbox-configuration/Dockerfile too (the workflows pin none:
-# .github/scripts/android_sdk_packages.sh reads it from gradle/android-sdk.properties). The full build still runs at the end
+# android/ci/sdk_packages.sh reads it from gradle/android-sdk.properties). The full build still runs at the end
 # (verify_build), as gradle/android-sdk.properties has then changed.
 #
 # A project overrides this in update.conf: HOLD[ndk]="why" keeps the version it has, and NDK_PROOF_TASKS=(tasks) proves with other tasks.

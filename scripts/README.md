@@ -76,6 +76,15 @@ For the workflow that releases a project, from the project's root and with the f
 
 [`publish.yml`](../.github/workflows/publish.yml) of this repository uses the first two.
 
+## Scripts for an Android app's workflows
+
+In [`android/ci`](./android/ci), for a GitHub runner, from the project's root. Each explains itself at its top:
+
+- `sdk_packages.sh` prints the SDK packages that `gradle/android-sdk.properties` asks for, so that no workflow pins them.
+- `emulator.sh` starts and stops a headless emulator, of the version that the sandbox has (`EMULATOR_API` in its Dockerfile).
+- `watch_checks.sh` stops a long job once another job of the run has failed.
+- `install_imagemagick.sh` installs the ImageMagick that the sandbox's `android` layer has.
+
 ## Change what they do
 
 Everything about one project is in its `code-quality-config-overrides` directory. Copy what you need from
