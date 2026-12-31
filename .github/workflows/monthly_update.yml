@@ -1,0 +1,176 @@
+name: Monthly Update (shared)
+
+# The monthly update that every project shares. It moves each pinned version (.github/scripts/update_dependency_versions.sh), runs the gate on
+# the result, and only then pushes it to the branch it runs on (the default one, on a schedule). A failure leaves the branch untouched. How to call it: scripts/README.md.
+#
+# Two jobs, so the versions just moved to never run beside a token that can write: `update` runs them with read-only access and hands its
+# change over as a patch, and `commit`, which holds the write token, runs none of them.
+#
+# The caller needs the variable GH_INTEGRATION_APP_CLIENT_ID and the secret APP_PRIVATE_KEY, which the organisation has. The App's token may
+# push changes of workflows, and its push starts the project's other workflows; GITHUB_TOKEN can do neither.
+on:
+  workflow_call:
+    inputs:
+      gate-arguments:
+        description: "Arguments of .github/scripts/lint_and_tests.sh"
+        type: string
+        default: "--all"
+      environment:
+        description: "Variables for the gate and prove, as a line of NAME=value each"
+        type: string
+        default: ""
+      prove:
+        description: "Commands to run after the gate, which must succeed too"
+        type: string
+        default: ""
+      protected:
+        description: "Files that the update may never change, as git pathspecs, one on each line. If it does, nothing is pushed"
+        type: string
+        default: ""
+      commit-subject:
+        description: "The first line of the commit's message"
+        type: string
+        default: "[CI] Updating dependency versions"
+      timeout-minutes:
+        type: number
+        default: 45
+    secrets:
+      APP_PRIVATE_KEY:
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: monthly-update
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    outputs:
+      changed: ${{ steps.patch.outputs.changed }}
+      base: ${{ steps.patch.outputs.base }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.ref_name }}
+          submodules: true
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Update all dependency versions
+        env:
+          GITHUB_TOKEN: ${{ github.token }} # read-only: raises the API rate limit
+          UPDATE_SUMMARY_FILE: ${{ runner.temp }}/update/summary.txt
+          UPDATE_NOTES_FILE: ${{ runner.temp }}/notes.txt
+        run: |
+          mkdir -p "${RUNNER_TEMP}/update"
+          touch "${UPDATE_SUMMARY_FILE}" "${UPDATE_NOTES_FILE}"
+          .github/scripts/update_dependency_versions.sh
+          if [ -s "${UPDATE_NOTES_FILE}" ]; then
+            {
+              echo "## New versions, to apply by hand"
+              sed 's/^/- /' "${UPDATE_NOTES_FILE}"
+            } >> "${GITHUB_STEP_SUMMARY}"
+          fi
+
+      # git can't add a submodule with SHA-1 commit IDs, whose version changed, to a repository with SHA-256 ones, so that is written to the
+      # index directly
+      - name: Make the patch
+        id: patch
+        run: |
+          if [ "$(git rev-parse --show-object-format)" = sha256 ]; then
+            # shellcheck disable=SC2016  # expanded by foreach, in each submodule
+            git submodule --quiet foreach 'printf "160000 %s%024d\t%s\n" "$(git rev-parse HEAD)" 0 "${sm_path}"' | git update-index --index-info
+          fi
+          git add -A
+          git diff --cached --binary > "${RUNNER_TEMP}/update/update.patch"
+          git diff --cached --stat
+          if [ -s "${RUNNER_TEMP}/update/update.patch" ]; then changed=true; else changed=false; fi
+          {
+            echo "changed=${changed}"
+            echo "base=$(git rev-parse HEAD)"
+          } >> "${GITHUB_OUTPUT}"
+
+      - name: Set the variables of the gate
+        if: steps.patch.outputs.changed == 'true' && inputs.environment != ''
+        env:
+          VARIABLES: ${{ inputs.environment }}
+        run: printf '%s\n' "${VARIABLES}" >> "${GITHUB_ENV}"
+
+      - name: Run all lints and tests
+        if: steps.patch.outputs.changed == 'true'
+        env:
+          ARGUMENTS: ${{ inputs.gate-arguments }}
+        run: |
+          read -ra arguments <<< "${ARGUMENTS}"
+          .github/scripts/lint_and_tests.sh "${arguments[@]}"
+
+      - name: Prove the new versions
+        if: steps.patch.outputs.changed == 'true' && inputs.prove != ''
+        env:
+          PROVE: ${{ inputs.prove }}
+        run: bash -euo pipefail -c "${PROVE}"
+
+      - name: Hand the patch to the commit job
+        if: steps.patch.outputs.changed == 'true'
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: dependency-update
+          path: ${{ runner.temp }}/update/
+          if-no-files-found: error
+          retention-days: 1
+
+  commit:
+    needs: update
+    if: needs.update.outputs.changed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Generate GitHub App token
+        id: app-token
+        uses: actions/create-github-app-token@v3.5.0
+        with:
+          client-id: ${{ vars.GH_INTEGRATION_APP_CLIENT_ID }}
+          private-key: ${{ secrets.APP_PRIVATE_KEY }}
+
+      - name: Checkout code
+        uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ needs.update.outputs.base }}
+          token: ${{ steps.app-token.outputs.token }}
+
+      - name: Fetch the patch
+        uses: actions/download-artifact@v8.0.2
+        with:
+          name: dependency-update
+          path: ${{ runner.temp }}/update/
+
+      # A plain fast-forward: if the branch moved during the run the push is rejected, so what lands is what was tested
+      - name: Commit and push
+        env:
+          BRANCH: ${{ github.ref_name }}
+          PROTECTED: ${{ inputs.protected }}
+          SUBJECT: ${{ inputs.commit-subject }}
+        run: |
+          git config user.name "github-actions"
+          git config user.email "github-actions@github.com"
+          git apply --index "${RUNNER_TEMP}/update/update.patch"
+          if [ -n "${PROTECTED}" ]; then
+            mapfile -t protected < <(sed '/^[[:space:]]*$/d' <<< "${PROTECTED}")
+            touched="$(git diff --cached --name-only --no-renames -- "${protected[@]}")"
+            if [ -n "${touched}" ]; then
+              echo "::error::The update may never change: ${touched//$'\n'/, }"
+              exit 1
+            fi
+          fi
+          {
+            echo "${SUBJECT}"
+            echo
+            sed 's/^/- /' "${RUNNER_TEMP}/update/summary.txt"
+          } | tee -a "${GITHUB_STEP_SUMMARY}" > "${RUNNER_TEMP}/message.txt"
+          git commit -F "${RUNNER_TEMP}/message.txt"
+          git push origin "HEAD:${BRANCH}"

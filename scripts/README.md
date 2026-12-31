@@ -30,6 +30,40 @@ linters are in [`lib/images.sh`](./lib/images.sh), next to the rules, so a proje
 
 A workflow needs `submodules: true` in its checkout.
 
+## Update every month
+
+[`monthly_update.yml`](../.github/workflows/monthly_update.yml) is a workflow that every project calls. It runs the updater, then the gate, and
+pushes only if both pass. The new versions never run beside a token that can write. The project's own workflow is just this:
+
+```yaml
+name: Monthly Dependency Update
+
+on:
+  schedule:
+    - cron: "0 3 2 * *" # a day after this repository and ai-sandbox release their own updates
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  update:
+    uses: zodac/code-quality-config/.github/workflows/monthly_update.yml@1.9.0
+    secrets:
+      APP_PRIVATE_KEY: ${{ secrets.APP_PRIVATE_KEY }}
+```
+
+The updater moves that version too, together with the submodule. `with:` changes what it does:
+
+| Input             | What it does                                                                                               |
+|-------------------|------------------------------------------------------------------------------------------------------------|
+| `gate-arguments`  | Arguments of the gate. Default: `--all`                                                                    |
+| `environment`     | Variables for the gate and `prove`: a line of `NAME=value` each                                            |
+| `prove`           | More commands that must succeed, such as `ai-sandbox/sandbox.sh build`                                     |
+| `protected`       | Files that the update may never change, as git pathspecs, one on each line. If one does, nothing is pushed |
+| `commit-subject`  | The first line of the commit's message. Default: `[CI] Updating dependency versions`                       |
+| `timeout-minutes` | For the update and the gate. Default: 45                                                                   |
+
 ## Release scripts
 
 For the workflow that releases a project, from the project's root and with the full history (`fetch-depth: 0`, `submodules: true`):

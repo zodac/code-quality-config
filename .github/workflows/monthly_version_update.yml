@@ -1,73 +1,19 @@
 name: Versions Update
 
+# Moves every version that this repository pins, the linters' among them, through the workflow that all projects share
 on:
   schedule:
-    # Run at 02:00 on the first of the month
+    # Run at 02:00 on the first of the month: a day before the projects, which then get this repository's release
     - cron: "0 2 1 * *"
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
-  update_versions:
-    name: Versions Update
-    runs-on: ubuntu-latest
-    permissions:
-      actions: write
-      contents: write
-      security-events: write
-    env:
-      has_changes: "false"
-
-    steps:
-      # Mint a short-lived installation token from the org-owned GitHub App
-      # This token carries `workflows: write`, which the default GITHUB_TOKEN lacks
-      - name: Generate GitHub App token
-        id: app-token
-        uses: actions/create-github-app-token@v3.5.0
-        with:
-          client-id: ${{ vars.GH_INTEGRATION_APP_CLIENT_ID }}
-          private-key: ${{ secrets.APP_PRIVATE_KEY }}
-          owner: ${{ github.repository_owner }}
-
-      - name: Checkout repository
-        uses: actions/checkout@v7.0.1
-        with:
-          fetch-depth: 0
-          token: ${{ steps.app-token.outputs.token }}
-
-      - name: Configure git user
-        run: |
-          git config user.name "github-actions"
-          git config user.email "actions@github.com"
-
-      - name: Update project versions
-        env:
-          # Authenticates the script's GitHub API release lookups (avoids the unauthenticated rate limit)
-          GITHUB_TOKEN: ${{ steps.app-token.outputs.token }}
-        run: .github/scripts/update_dependency_versions.sh
-
-      - name: Check for changes
-        run: |
-          if [ -z "$(git status --porcelain)" ]; then
-            echo "No changes to commit"
-            echo "has_changes=false" >> "${GITHUB_ENV}"
-          else
-            echo "has_changes=true" >> "${GITHUB_ENV}"
-          fi
-
-      - name: Run the gate with the new versions
-        if: env.has_changes == 'true'
-        run: .github/scripts/lint_and_tests.sh
-
-      - name: Commit changes
-        id: change_commit
-        if: env.has_changes == 'true'
-        run: |
-          git add .
-          git commit -m '[CI] Updating versions'
-
-      - name: Push changes
-        if: env.has_changes == 'true'
-        uses: ad-m/github-push-action@v1.3.0
-        with:
-          branch: master
-          github_token: ${{ steps.app-token.outputs.token }}
+  update:
+    uses: ./.github/workflows/monthly_update.yml
+    with:
+      commit-subject: "[CI] Updating versions"
+    secrets:
+      APP_PRIVATE_KEY: ${{ secrets.APP_PRIVATE_KEY }}
