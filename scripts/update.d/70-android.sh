@@ -16,7 +16,8 @@
 #
 # targetSdk, minSdk and buildToolsVersion never move: they change what the app does, or follow AGP.
 #
-# In update.conf: ANDROID_APP (the app's directory) and ANDROID_BUILD (the Gradle tasks that prove a version).
+# In update.conf: ANDROID_APP (the app's directory), ANDROID_BUILD (the Gradle tasks that prove a version), HOLD[ndk]="why" (to keep the
+# NDK) and NDK_PROOF_TASKS (the tasks that prove a new one, instead of those that are found).
 # UPDATE_SKIP_BUILD=true in the environment builds nothing: then a new compileSdk, NDK or JDK is not used, as nothing proves it.
 #
 # The build needs a JDK to start Gradle with, the Android SDK, and unzip.
@@ -25,6 +26,7 @@ shopt -s inherit_errexit
 
 ANDROID_APP="app/android"
 ANDROID_BUILD=(assembleDebug testDebugUnitTest lintDebug lintRelease)
+NDK_PROOF_TASKS=() # found by find_ndk_proof_tasks
 
 ANDROID_SDK_PROPERTIES="gradle/android-sdk.properties"
 GRADLE_DAEMON_JVM_PROPERTIES="gradle/gradle-daemon-jvm.properties"
@@ -55,8 +57,7 @@ set_android_paths() {
     ANDROID_DIR="${TEMP_DIR}/android" # downloads, which are kept until the end of the run, and the build's log
     mkdir -p "${ANDROID_DIR}"
     BUILD_LOG="${ANDROID_DIR}/gradle-build.log"
-    NDK_PROOF_TASKS=(":${ANDROID_APP//\//:}:stripDebugDebugSymbols" ":${ANDROID_APP//\//:}:extractReleaseNativeSymbolTables")
-    NDK_SYMBOLS_DIR="${ANDROID_APP}/build/intermediates/native_symbol_tables/release"
+    NDK_SYMBOLS_DIR="${ANDROID_APP}/build/intermediates/native_symbol_tables"
     # Everything that the build depends on: it is only built again if one of these changed
     GRADLE_INPUTS=("${VERSION_CATALOG}" "${GRADLE_WRAPPER_PROPERTIES}" "${SETTINGS_GRADLE}" "${ANDROID_APP}/build.gradle.kts"
         "${GRADLE_DAEMON_JVM_PROPERTIES}" "${ANDROID_SDK_PROPERTIES}")

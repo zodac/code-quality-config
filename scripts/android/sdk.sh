@@ -175,20 +175,17 @@ update_compile_sdk() {
 }
 
 # ── 0b. NDK (proven by symbol extraction) ─────────────────────────────────────
-# The app compiles no native code; the NDK only extracts the symbol tables of the native libraries
-# AndroidX ships (`debugSymbolLevel` in the release build type, which puts them in the App Bundle for
-# Play) and strips those libraries. So a candidate is proven by exactly that: for each stable NDK newer
-# than `ndkVersion` (newest first, majors included), install it, set it, and run the strip and
-# symbol-extraction tasks; the first that runs clean and writes the symbol files is kept, and written
-# into ai-sandbox-configuration/Dockerfile's NDK layer (the workflows pin none - .github/scripts/android_sdk_packages.sh
-# reads it from gradle/android-sdk.properties at run time). The full build gates still run at the end
-# (verify_build), since gradle/android-sdk.properties has then changed.
+# The NDK is taken by default: each stable one newer than `ndkVersion` is tried, newest first, majors included, until one passes its proof.
+# An app here compiles no native code: the NDK only extracts the symbol tables of the native libraries that AndroidX ships
+# (`debugSymbolLevel` in the release build type, which puts them in the App Bundle for Play) and strips those libraries. So the proof is
+# exactly that, without a warning. It is written into ai-sandbox-configuration/Dockerfile too (the workflows pin none:
+# .github/scripts/android_sdk_packages.sh reads it from gradle/android-sdk.properties). The full build still runs at the end
+# (verify_build), as gradle/android-sdk.properties has then changed.
+#
+# A project overrides this in update.conf: HOLD[ndk]="why" keeps the version it has, and NDK_PROOF_TASKS=(tasks) proves with other tasks.
 #
 # NDK packages are named by their full version (ndk;30.0.16248370). Betas and release candidates sit on
 # a non-stable channel and carry a <preview> revision; neither is ever taken.
-
-NDK_PROOF_TASKS=(:app:android:stripDebugDebugSymbols :app:android:extractReleaseNativeSymbolTables)
-NDK_SYMBOLS_DIR="app/android/build/intermediates/native_symbol_tables/release"
 
 read_ndk_version() {
     sdk_property ndkVersion
@@ -212,15 +209,32 @@ stable_ndk_versions() {
     ' <<< "${manifest}" | sort -V -r
 }
 
-# Runs the tasks the NDK serves; succeeds only if they pass, warn-free, and wrote symbol files. (AGP falls
-# back to a warning, not a failure, when it cannot use the NDK, so the warning is what gives it away.)
+# The app's tasks that use the NDK, in NDK_PROOF_TASKS, unless update.conf has set them. Their names have the app's variants in them
+# (stripGithubDebugDebugSymbols, or stripDebugDebugSymbols without any), so they are asked from Gradle.
+find_ndk_proof_tasks() {
+    local project=":${ANDROID_APP//\//:}" tasks
+    [[ "${#NDK_PROOF_TASKS[@]}" -eq 0 ]] || return 0
+    ./gradlew --no-daemon --console=plain "${project}:tasks" --all > "${BUILD_LOG}" 2>&1 || return 1
+    tasks=$(grep -oE '^(strip[A-Za-z0-9]*DebugDebugSymbols|extract[A-Za-z0-9]*ReleaseNativeSymbolTables)\b' "${BUILD_LOG}" \
+        | grep -vE 'AndroidTest|NonMinified|Benchmark' | sort -u || true)
+    [[ -n "${tasks}" ]] || return 0
+    mapfile -t NDK_PROOF_TASKS <<< "${tasks}"
+    NDK_PROOF_TASKS=("${NDK_PROOF_TASKS[@]/#/"${project}:"}")
+}
+
+# Runs the tasks the NDK serves; succeeds only if they pass, warn-free, and wrote symbol files if the app asks for those. (AGP falls
+# back to a warning, not a failure, when it cannot use the NDK, so the warning is what gives it away.) Without any such task there is
+# nothing to prove, and the full build at the end decides.
 prove_ndk() {
+    find_ndk_proof_tasks || return 1
+    [[ "${#NDK_PROOF_TASKS[@]}" -gt 0 ]] || return 0
     rm -rf "${NDK_SYMBOLS_DIR}"
     ./gradlew --no-daemon --console=plain "${NDK_PROOF_TASKS[@]}" > "${BUILD_LOG}" 2>&1 || return 1
     if grep -qiE 'unable to (strip|extract)' "${BUILD_LOG}"; then
         echo "The NDK tasks warned:" >> "${BUILD_LOG}"
         return 1
     fi
+    grep -qs debugSymbolLevel "${ANDROID_APP}/build.gradle.kts" || return 0
     [[ -n "$(find "${NDK_SYMBOLS_DIR}" -type f -name '*.sym' 2>/dev/null)" ]] || {
         echo "No symbol files under ${NDK_SYMBOLS_DIR}" >> "${BUILD_LOG}"
         return 1
@@ -234,6 +248,10 @@ update_ndk() {
     current=$(read_ndk_version)
     if [[ -z "${current}" ]]; then
         warn "Could not read ndkVersion from ${ANDROID_SDK_PROPERTIES}, skipping"
+        return 0
+    fi
+    if [[ -v "HOLD[ndk]" ]]; then
+        echo "  ndk: held by update.conf: ${HOLD[ndk]}"
         return 0
     fi
 
@@ -256,18 +274,18 @@ update_ndk() {
             continue
         fi
         set_sdk_property ndkVersion "${version}"
-        echo "    Extracting the release symbol tables..."
+        echo "    Proving it on the native libraries..."
         if prove_ndk; then
             sed -i -E "s#ndk([;/])[0-9]+\\.[0-9]+\\.[0-9]+#ndk\\1${version}#g; s#^(ARG ANDROID_NDK=)[0-9.]+#\\1${version}#" "${ANDROID_SANDBOX}"
             report NDK "${current}" "${version}"
             return 0
         fi
-        warn "NDK ${version} does not extract the symbol tables:"
+        warn "NDK ${version} failed its proof:"
         show_build_failure
         set_sdk_property ndkVersion "${current}"
     done
 
-    echo "  ndkVersion=${current} (no newer NDK extracts the symbols)"
+    echo "  ndkVersion=${current} (no newer NDK passes its proof)"
     return 0
 }
 

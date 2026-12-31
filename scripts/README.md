@@ -72,9 +72,11 @@ A change of the submodule, the overrides (but not their Markdown) or the wrapper
 | `NPM_PINS=true`       | Also moves the npm packages that `package.json` pins to one version, within their major              |
 | `PROTECTED=(paths)`   | Files that are never updated, as git pathspecs. If one changes all the same, the run fails           |
 
-An Android project has two more: `ANDROID_APP="app/android"`, the directory of the app, and `ANDROID_BUILD=(tasks)`, the Gradle tasks that
-must pass before a new version stays. Use the ones that CI requires. The update needs the project to be laid out as described in
-[`update.d/70-android.sh`](./update.d/70-android.sh), and in the version catalog it follows these comments, on the line above a version:
+An Android project has more: `ANDROID_APP="app/android"`, the directory of the app, and `ANDROID_BUILD=(tasks)`, the Gradle tasks that
+must pass before a new version stays. Use the ones that CI requires. A new stable NDK is taken if it can strip the app's native libraries
+and extract their symbols: `HOLD[ndk]="why"` keeps the one you have, and `NDK_PROOF_TASKS=(tasks)` proves it in another way. The update
+needs the project to be laid out as described in [`update.d/70-android.sh`](./update.d/70-android.sh), and in the version catalog it follows
+these comments, on the line above a version:
 
 | Comment                                                  | What it does                                                                       |
 |----------------------------------------------------------|------------------------------------------------------------------------------------|

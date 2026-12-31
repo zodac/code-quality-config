@@ -630,6 +630,58 @@ test_update_sandbox_layers() {
     expect_exit 0 "${UPDATE}" imagemagick
 }
 
+# A new NDK: taken by default, proven by the tasks of whatever variants the app has, unless the project holds it
+test_update_ndk() {
+    local version
+    make_project
+    fake_web
+    mkdir -p gradle app/android ai-sandbox-configuration "${OVERRIDES}/update.d" ../sdk/ndk/30.0.2 ../sdk/ndk/31.0.1
+    printf 'compileSdk=37\nndkVersion=29.0.1\n' > gradle/android-sdk.properties
+    echo 'ARG ANDROID_NDK=29.0.1' > ai-sandbox-configuration/Dockerfile
+    echo 'debugSymbolLevel = "SYMBOL_TABLE"' > app/android/build.gradle.kts
+    for version in 29.0.1 30.0.2 31.0.1; do
+        printf '<remotePackage path="ndk;%s">\n<channelRef ref="channel-0"/>\n</remotePackage>\n' "${version}"
+    done > ../web/dl_google_com_android_repository_repository2_3_xml
+    # 31.0.1 can't strip, which AGP only warns about
+    cat > gradlew <<'EOF'
+#!/usr/bin/env bash
+case "${*}" in
+    *:tasks*) printf '%s - x\n' stripGithubDebugDebugSymbols stripPlayDebugDebugSymbols stripPlayDebugAndroidTestDebugSymbols \
+        extractPlayReleaseNativeSymbolTables extractPlayNonMinifiedReleaseNativeSymbolTables ;;
+    *)
+        echo "${*}" >> ../gradle-runs
+        ! grep -q ndkVersion=31 gradle/android-sdk.properties || echo "Unable to strip the following libraries"
+        mkdir -p app/android/build/intermediates/native_symbol_tables/playRelease
+        touch app/android/build/intermediates/native_symbol_tables/playRelease/a.so.sym
+        ;;
+esac
+EOF
+    chmod +x gradlew
+    # Only this part of the android update
+    printf 'add_update ndk-only "NDK"\nupdate_ndk_only() { set_android_paths; update_ndk; }\n' > "${OVERRIDES}/update.d/99-ndk.sh"
+    export ANDROID_HOME="${PWD}/../sdk"
+
+    echo 'HOLD[ndk]="the tests need it"' > "${OVERRIDES}/update.conf"
+    expect_exit 0 "${UPDATE}" ndk-only
+    expect_output "ndk: held by update.conf: the tests need it"
+    expect_line gradle/android-sdk.properties "ndkVersion=29.0.1"
+
+    rm "${OVERRIDES}/update.conf"
+    expect_exit 0 "${UPDATE}" ndk-only
+    expect_output "NDK 31.0.1 failed its proof"
+    expect_line gradle/android-sdk.properties "ndkVersion=30.0.2"
+    expect_line ai-sandbox-configuration/Dockerfile "ARG ANDROID_NDK=30.0.2"
+    grep -q ':app:android:extractPlayReleaseNativeSymbolTables :app:android:stripGithubDebugDebugSymbols :app:android:stripPlayDebugDebugSymbols$' \
+        ../gradle-runs || fail "not the tasks of the app's variants"
+
+    # The project's own proof, which 31.0.1 passes: there is no warning
+    sed -i 's/Unable to strip/All good:/' gradlew
+    echo 'NDK_PROOF_TASKS=(:app:android:mine)' > "${OVERRIDES}/update.conf"
+    expect_exit 0 "${UPDATE}" ndk-only
+    expect_line gradle/android-sdk.properties "ndkVersion=31.0.1"
+    grep -q ' :app:android:mine$' ../gradle-runs || fail "not the project's own task"
+}
+
 test_update_node_and_npm_pins() {
     make_project
     fake_web
