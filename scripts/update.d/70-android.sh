@@ -10,7 +10,9 @@
 #   gradle/android-sdk.properties      compileSdk, compileSdkMinor, buildToolsVersion and ndkVersion, read by the build and by CI
 #   gradle/gradle-daemon-jvm.properties, gradle/libs.versions.toml, settings.gradle.kts
 #   <ANDROID_APP>/build.gradle.kts     the app
-#   ai-sandbox-configuration/          a Dockerfile as in ai-sandbox's examples/android-gradle, and bin/emulator.sh
+#   ai-sandbox-configuration/Dockerfile  as in ai-sandbox's examples/android-gradle, with the versions for its `android` layer:
+#                                      ARG ANDROID_PLATFORM, ANDROID_BUILD_TOOLS, ANDROID_NDK and EMULATOR_API. Or, as before that
+#                                      layer, one that installs those itself, beside a bin/emulator.sh.
 #
 # targetSdk, minSdk and buildToolsVersion never move: they change what the app does, or follow AGP.
 #
@@ -46,6 +48,7 @@ unset android_part
 
 add_update android "Android" "${ANDROID_SDK_PROPERTIES}"
 add_check check_android
+add_update android-tools "The Android command line tools in the Dockerfiles" '*Dockerfile'
 
 # Not when this file is read, as TEMP_DIR and update.conf come later
 set_android_paths() {
@@ -62,7 +65,7 @@ set_android_paths() {
 update_android() {
     local before part file failed=0
     set_android_paths
-    for file in "${GRADLE_INPUTS[@]}" "${ANDROID_SANDBOX}" "${ANDROID_EMULATOR_SCRIPT}"; do
+    for file in "${GRADLE_INPUTS[@]}" "${ANDROID_SANDBOX}"; do
         if [[ ! -f "${file}" ]]; then
             warn "${file} not found: see the layout in code-quality-config/scripts/update.d/70-android.sh"
             return 1
@@ -70,8 +73,7 @@ update_android() {
     done
     before=$(gradle_inputs_hash)
     # compileSdk first, on the project as committed: a failure is then its own, and the libraries are chosen for the new value
-    for part in update_compile_sdk sync_emulator_api update_ndk update_gradle_wrapper update_settings_plugins update_version_catalog \
-        update_android_cmdline_tools; do
+    for part in update_compile_sdk sync_emulator_api update_ndk update_gradle_wrapper update_settings_plugins update_version_catalog; do
         "${part}" || {
             warn "${part} failed, continuing"
             failed=1
@@ -146,7 +148,7 @@ check_android() (
         while IFS= read -r v; do
             [[ "${v}" == *.* ]] || v="${v}.0"
             entries+=("${v} (${f})")
-        done < <(grep -oP 'platforms[;/]android-\K[0-9]+(\.[0-9]+)?(?![0-9.a-z-])' "${f}" || true)
+        done < <(grep -oP '(platforms[;/]android-|^ARG ANDROID_PLATFORM=)\K[0-9]+(\.[0-9]+)?(?![0-9.a-z-])' "${f}" || true)
     done
     check_group "Android platform" "${entries[@]}"
 
@@ -157,7 +159,7 @@ check_android() (
     for f in "${ANDROID_SANDBOX}" "${WORKFLOWS_DIR}"/*.yml; do
         while IFS= read -r v; do
             entries+=("${v} (${f})")
-        done < <(grep -oP 'build-tools[;/]\K[0-9][0-9.]*[0-9]' "${f}" || true)
+        done < <(grep -oP '(build-tools[;/]|^ARG ANDROID_BUILD_TOOLS=)\K[0-9][0-9.]*[0-9]' "${f}" || true)
     done
     check_group "Build-tools" "${entries[@]}"
 
@@ -168,7 +170,7 @@ check_android() (
     for f in "${ANDROID_SANDBOX}" "${WORKFLOWS_DIR}"/*.yml; do
         while IFS= read -r v; do
             entries+=("${v} (${f})")
-        done < <(grep -oP 'ndk[;/]\K[0-9]+\.[0-9]+\.[0-9]+' "${f}" || true)
+        done < <(grep -oP '(ndk[;/]|^ARG ANDROID_NDK=)\K[0-9]+\.[0-9]+\.[0-9]+' "${f}" || true)
     done
     check_group "NDK" "${entries[@]}"
 
@@ -176,7 +178,7 @@ check_android() (
     entries=()
     v=$(grep -oP '^ARG EMULATOR_API=\K[0-9.]+' "${ANDROID_SANDBOX}" | head -1 || true)
     entries+=("${v} (${ANDROID_SANDBOX} ARG EMULATOR_API)")
-    v=$(grep -oP 'EMULATOR_API:-\K[0-9.]+' "${ANDROID_EMULATOR_SCRIPT}" | head -1 || true)
+    v=$(grep -soP 'EMULATOR_API:-\K[0-9.]+' "${ANDROID_EMULATOR_SCRIPT}" | head -1 || true)
     entries+=("${v} (${ANDROID_EMULATOR_SCRIPT} fallback)")
     check_group "Emulator API" "${entries[@]}"
 

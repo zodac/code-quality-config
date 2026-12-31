@@ -1,7 +1,8 @@
 # shellcheck shell=bash
 # shellcheck disable=SC2310  # a lookup that fails is handled where it is called
 #
-# Playwright in the Dockerfiles, where `npx playwright@1.2.3 install-deps` installs what its browsers need. It gets the version that a
+# Playwright in the Dockerfiles, where `npx playwright@1.2.3 install-deps` installs what its browsers need, or `ARG PLAYWRIGHT_VERSION=1.2.3`
+# is the version for ai-sandbox's `playwright` layer. It gets the version that a
 # package.json pins, so that the browsers fit the tests, or the newest one if there is none. After 60-npm.sh, which moves that pin.
 set -euo pipefail
 shopt -s inherit_errexit
@@ -9,7 +10,7 @@ shopt -s inherit_errexit
 add_update playwright "Playwright in the Dockerfiles" '*Dockerfile'
 
 update_playwright() {
-    local old new="" pinned="" pattern='(?<![\w/-])playwright@\K[0-9]+\.[0-9]+\.[0-9]+'
+    local old new="" pinned="" pattern='((?<![\w/-])playwright@|^ARG PLAYWRIGHT_VERSION=)\K[0-9]+\.[0-9]+\.[0-9]+'
     old="$(grep -hoP "${pattern}" "${@}" | sort -V | head -n 1 || true)"
     [[ -n "${old}" ]] || return 0
     if [[ -v "HOLD[playwright]" ]]; then
@@ -31,6 +32,6 @@ update_playwright() {
         return 1
     fi
     [[ -n "${pinned}" ]] || is_newer "${new}" "${old}" || new="${old}"
-    NEW="${new}" perl -pi -e 's/(?<![\w\/-])playwright\@\K[0-9]+\.[0-9]+\.[0-9]+/$ENV{NEW}/g' -- "${@}"
+    NEW="${new}" perl -pi -e 's/((?<![\w\/-])playwright\@|^ARG PLAYWRIGHT_VERSION=)\K[0-9]+\.[0-9]+\.[0-9]+/$ENV{NEW}/g' -- "${@}"
     report playwright "${old}" "${new}"
 }

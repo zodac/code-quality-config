@@ -159,7 +159,8 @@ update_compile_sdk() {
             # The sandbox's platform pin, whatever era its name is from (android-35, android-37.0,
             # android-36.1). The workflows pin none - they ask .github/scripts/android_sdk_packages.sh,
             # which reads gradle/android-sdk.properties.
-            sed -i -E "s#platforms([;/])android-[0-9]+(\\.[0-9]+)?([^0-9.a-z-]|$)#platforms\\1${package}\\3#g" "${ANDROID_SANDBOX}"
+            sed -i -E "s#platforms([;/])android-[0-9]+(\\.[0-9]+)?([^0-9.a-z-]|$)#platforms\\1${package}\\3#g
+                s#^(ARG ANDROID_PLATFORM=)[0-9.]+#\\1${package#android-}#" "${ANDROID_SANDBOX}"
             PROJECT_COMPILE_SDK="${version%%.*}"
             report compileSdk "${current}" "${version}"
             return 0
@@ -257,7 +258,7 @@ update_ndk() {
         set_sdk_property ndkVersion "${version}"
         echo "    Extracting the release symbol tables..."
         if prove_ndk; then
-            sed -i -E "s#ndk([;/])[0-9]+\\.[0-9]+\\.[0-9]+#ndk\\1${version}#g" "${ANDROID_SANDBOX}"
+            sed -i -E "s#ndk([;/])[0-9]+\\.[0-9]+\\.[0-9]+#ndk\\1${version}#g; s#^(ARG ANDROID_NDK=)[0-9.]+#\\1${version}#" "${ANDROID_SANDBOX}"
             report NDK "${current}" "${version}"
             return 0
         fi
@@ -270,7 +271,9 @@ update_ndk() {
     return 0
 }
 
-# ── 5. Android cmdline-tools (ai-sandbox-configuration/Dockerfile) ─────────────────────────────
+# ── 5. Android cmdline-tools (any Dockerfile that downloads them) ────────────────────────────────
+# In a project whose sandbox has ai-sandbox's `android` layer, that is ai-sandbox's own, so there is nothing to do.
+#
 # The cmdline-tools archive is a direct download verified by sha1, both taken from Google's own SDK
 # repository manifest - the same one the SDK installer reads - for the stable-channel `cmdline-tools;latest`
 # package's Linux archive. The URL, the checksum and the "(tool revision N.M)" note in the comment
@@ -280,15 +283,14 @@ update_ndk() {
 # they must match compileSdk and buildToolsVersion in gradle/android-sdk.properties, which move in their own
 # sections (or not at all), as does the NDK. check_android checks they still agree.
 
-update_android_cmdline_tools() {
-    echo "  ── Fetching latest Android cmdline-tools"
-
-    local current_url
-    current_url=$(grep -oP 'commandlinetools-linux-[0-9]+_latest\.zip' "${ANDROID_SANDBOX}" | head -1 || true)
-    if [[ -z "${current_url}" ]]; then
-        echo "  No commandlinetools-linux download in ${ANDROID_SANDBOX}; nothing to update."
-        return 0
-    fi
+update_android_tools() {
+    local current_url file dockerfiles=()
+    for file in "${@}"; do
+        ! grep -qE 'commandlinetools-linux-[0-9]+_latest\.zip' "${file}" || dockerfiles+=("${file}")
+    done
+    [[ "${#dockerfiles[@]}" -gt 0 ]] || return 0
+    set_android_paths
+    current_url=$(grep -hoP 'commandlinetools-linux-[0-9]+_latest\.zip' "${dockerfiles[@]}" | sort -V | head -1)
 
     local manifest block
     manifest=$(sdk_repository_manifest || true)
@@ -332,7 +334,7 @@ update_android_cmdline_tools() {
         -e "s|commandlinetools-linux-[0-9]+_latest\.zip|${url}|g" \
         -e "s|echo \"[0-9a-f]{40}  /tmp/cmdline-tools\.zip\"|echo \"${sha1}  /tmp/cmdline-tools.zip\"|" \
         -e "s|\(tool revision [0-9.]+\)|(tool revision ${revision})|" \
-        "${ANDROID_SANDBOX}"
+        "${dockerfiles[@]}"
 }
 
 # The emulator's system image (`system-images;android-N;google_apis;x86_64`, N from the Dockerfile) must
@@ -362,7 +364,7 @@ check_emulator_image() {
     apis=$(stable_emulator_image_apis) || { warn "Could not fetch Google's system image manifest, skipping the emulator image check"; return 0; }
 
     if ! grep -qx "${api}" <<< "${apis}"; then
-        warn "Emulator image system-images;android-${api};google_apis;x86_64 is no longer a stable image in Google's SDK manifest - run this script, or pick another EMULATOR_API in ${ANDROID_SANDBOX} (and the fallback in ${ANDROID_EMULATOR_SCRIPT})"
+        warn "Emulator image system-images;android-${api};google_apis;x86_64 is no longer a stable image in Google's SDK manifest - run this script, or pick another EMULATOR_API in ${ANDROID_SANDBOX}"
         SYNC_FAILED=1
     fi
 
@@ -418,6 +420,7 @@ sync_emulator_api() {
     fi
 
     sed -i -E "s|^(ARG EMULATOR_API=)[0-9.]+|\\1${target}|" "${ANDROID_SANDBOX}"
-    sed -i -E "s|(EMULATOR_API:-)[0-9.]+|\\1${target}|" "${ANDROID_EMULATOR_SCRIPT}"
+    # Not there with ai-sandbox's `android` layer, whose script has no version of its own
+    [[ ! -f "${ANDROID_EMULATOR_SCRIPT}" ]] || sed -i -E "s|(EMULATOR_API:-)[0-9.]+|\\1${target}|" "${ANDROID_EMULATOR_SCRIPT}"
     report "sandbox emulator" "android-${current}" "android-${target}"
 }

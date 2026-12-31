@@ -441,14 +441,15 @@ test_linter_go() {
 fake_web() {
     mkdir -p ../web
     printf '{"token":"t"}' > ../web/token
-    fake curl 'for url in "${@}"; do :; done
+    fake curl 'out=/dev/stdout; previous=""
+for url in "${@}"; do [[ "${previous}" != -o ]] || out="${url}"; previous="${url}"; done
 case "${url}" in
     *token?*) name=token ;;
     *) name="$(sed -E "s|^https://||; s|[^A-Za-z0-9]+|_|g" <<< "${url%%\?*}")" ;;
 esac
 file="$(dirname "$0")/../web/${name}"
 [[ -f "${file}" ]] || { echo "no such page: ${name}" >&2; exit 22; }
-cat "${file}"'
+cat "${file}" > "${out}"'
 }
 
 # The tags of an image, as Docker Hub gives them
@@ -583,6 +584,50 @@ test_update_java() {
     expect_line Dockerfile "FROM eclipse-temurin:28.0.1_7-jdk"
     expect_line Dockerfile "FROM maven:3.10.3-eclipse-temurin-28"
     expect_line Dockerfile "FROM maven:3.10.3"
+}
+
+# ai-sandbox's layers: the versions a project gives them, and what ai-sandbox pins itself
+test_update_sandbox_layers() {
+    local sha1 sha256
+    sha1="$(printf 'b%.0s' {1..40})"
+    sha256="$(printf 'c%.0s' {1..64})"
+    make_project
+    fake_web
+    printf 'ARG PLAYWRIGHT_VERSION=1.60.0\nARG BASE_IMAGE=base:unset\nFROM ${BASE_IMAGE}\n' > Dockerfile
+    echo '{"version":"1.66.1"}' > ../web/registry_npmjs_org_playwright_latest
+    expect_exit 0 "${UPDATE}" playwright imagemagick android-tools # the last two have nothing to do
+    expect_line Dockerfile "ARG PLAYWRIGHT_VERSION=1.66.1"
+
+    mkdir -p image/android
+    printf '%s\n' 'RUN curl "https://dl.google.com/android/repository/commandlinetools-linux-100_latest.zip"; \' \
+        "    echo \"$(printf 'a%.0s' {1..40})  /tmp/cmdline-tools.zip\" | sha1sum -c -" \
+        'ENV IMAGEMAGICK_VERSION=7.1.2-1' "ENV IMAGEMAGICK_SHA256=$(printf 'a%.0s' {1..64})" > image/android/Dockerfile
+    printf '%s\n' '<remotePackage path="cmdline-tools;latest">' '<revision><major>24</major>' '<minor>0</minor>' '</revision>' '<archive>' \
+        "<checksum type=\"sha1\">${sha1}</checksum>" '<url>commandlinetools-linux-200_latest.zip</url>' '<host-os>linux</host-os>' '</archive>' \
+        '<channelRef ref="channel-0"/>' '</remotePackage>' > ../web/dl_google_com_android_repository_repository2_3_xml
+    touch ../web/dl_google_com_android_repository_commandlinetools_linux_200_latest_zip
+    echo '{"tag_name":"7.1.2-39"}' > ../web/api_github_com_repos_ImageMagick_ImageMagick_releases_latest
+    echo "{\"assets\":[{\"name\":\"ImageMagick-7.1.2-39-x86_64.AppImage\",\"digest\":\"sha256:${sha256}\"}]}" \
+        > ../web/api_github_com_repos_ImageMagick_ImageMagick_releases_tags_7_1_2_39
+    expect_exit 0 "${UPDATE}" imagemagick android-tools
+    expect_line image/android/Dockerfile 'RUN curl "https://dl.google.com/android/repository/commandlinetools-linux-200_latest.zip"; \'
+    expect_line image/android/Dockerfile "    echo \"${sha1}  /tmp/cmdline-tools.zip\" | sha1sum -c -"
+    expect_line image/android/Dockerfile "ENV IMAGEMAGICK_VERSION=7.1.2-39"
+    expect_line image/android/Dockerfile "ENV IMAGEMAGICK_SHA256=${sha256}"
+
+    # The versions that the android layer gets must be those that the project builds with
+    mkdir -p gradle ai-sandbox-configuration
+    printf 'compileSdk=37\ncompileSdkMinor=2\nbuildToolsVersion=36.0.0\nndkVersion=30.0.1\n' > gradle/android-sdk.properties
+    echo 'toolchainVersion=25' > gradle/gradle-daemon-jvm.properties
+    printf 'ARG ANDROID_PLATFORM=37.2\nARG ANDROID_BUILD_TOOLS=36.0.0\nARG ANDROID_NDK=29.0.1\nARG EMULATOR_API=37.0\n' \
+        > ai-sandbox-configuration/Dockerfile
+    touch gradle/libs.versions.toml
+    expect_exit 1 "${UPDATE}" imagemagick
+    expect_output "NDK DIVERGED"
+    expect_no_output "Android platform DIVERGED"
+    expect_no_output "Build-tools DIVERGED"
+    sed -i 's/^ndkVersion=.*/ndkVersion=29.0.1/' gradle/android-sdk.properties
+    expect_exit 0 "${UPDATE}" imagemagick
 }
 
 test_update_node_and_npm_pins() {
