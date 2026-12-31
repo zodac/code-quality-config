@@ -760,6 +760,42 @@ test_release_bump() {
     expect_exit 1 "${bump}" 1.2
 }
 
+# The step of the shared workflow, as it is there
+test_licence_year() {
+    local step="../step.sh" owner=zodac.net # apart, or the real update would change the lines below every year
+    make_project
+    awk '/^ *id: year$/ { found = 1 } found && /^ *run: \|$/ { inside = 1; next } inside && /^      - / { exit } inside { sub(/^ {10}/, ""); print }' \
+        "${SOURCE}/.github/workflows/yearly_license.yml" > "${step}"
+    export GITHUB_OUTPUT="${PWD}/../step_output" GITHUB_STEP_SUMMARY=/dev/null LICENSE_YEAR=2027
+    printf 'Copyright (c) 2025 %s\n' "${owner}" > LICENSE
+    printf '# Copyright (c) 2025-2026 %s\n' "${owner}" > "a file.py"
+    printf '# Copyright (c) 2019-2026 %s\n# Copyright (c) 2025-2026 someone.else\n' "${owner}" > other.py
+    mkdir -p .github/workflows
+    cp "a file.py" .github/workflows/some.yml
+    git add -A && git commit -qm "[Test] Files"
+    expect_exit 0 bash -e "${step}"
+    expect_line LICENSE "Copyright (c) 2025-2027 ${owner}"
+    expect_line "a file.py" "# Copyright (c) 2025-2027 ${owner}"
+    expect_line other.py "# Copyright (c) 2019-2026 ${owner}"
+    expect_line other.py "# Copyright (c) 2025-2026 someone.else"
+    expect_line .github/workflows/some.yml "# Copyright (c) 2025-2026 ${owner}"
+    grep -qx "changed=true" "${GITHUB_OUTPUT}" || fail "it says that nothing changed"
+    # Again in the same year: nothing to do
+    git commit -qm "[Test] Year"
+    : > "${GITHUB_OUTPUT}"
+    expect_exit 0 bash -e "${step}"
+    grep -qx "changed=false" "${GITHUB_OUTPUT}" || fail "it changed something again"
+    # The pom's first year is the one of the headers, and LICENSE keeps its own
+    printf '<initial-year>2019</initial-year>\n' > pom.xml
+    git add -A && git commit -qm "[Test] Pom"
+    LICENSE_YEAR=2028 expect_exit 0 bash -e "${step}"
+    expect_line other.py "# Copyright (c) 2019-2028 ${owner}"
+    expect_line "a file.py" "# Copyright (c) 2025-2027 ${owner}"
+    expect_line LICENSE "Copyright (c) 2025-2028 ${owner}"
+    echo "Another licence" > LICENSE
+    expect_exit 1 bash -e "${step}"
+}
+
 test_commit_message_hook() {
     local hook=code-quality-config/scripts/hooks/commit-msg.sh subject
     make_project

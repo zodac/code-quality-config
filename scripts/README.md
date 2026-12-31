@@ -64,6 +64,31 @@ The updater moves that version too, together with the submodule. `with:` changes
 | `commit-subject`  | The first line of the commit's message. Default: `[CI] Updating dependency versions`                       |
 | `timeout-minutes` | For the update and the gate. Default: 45                                                                   |
 
+## Update the licence every year
+
+Every project has a `LICENSE` with the line `Copyright (c) <first year>-<last year> zodac.net`.
+[`yearly_license.yml`](../.github/workflows/yearly_license.yml) writes the new year in it, and in the same line anywhere else, such as the headers
+of Java files. The first year in those is `initial-year` in the project's `pom.xml`, or else the one in `LICENSE`. The push starts no other
+workflow, so it releases nothing. The project's own workflow:
+
+```yaml
+name: License Year Update
+
+on:
+  schedule:
+    - cron: "30 0 1 1 *" # 1 January
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  update:
+    uses: zodac/code-quality-config/.github/workflows/yearly_license.yml@1.10.0
+```
+
+A project whose build checks its headers can run that check before the push: `gate-arguments: java`, under `with:`.
+
 ## Release scripts
 
 For the workflow that releases a project, from the project's root and with the full history (`fetch-depth: 0`, `submodules: true`):

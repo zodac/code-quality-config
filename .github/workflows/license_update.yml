@@ -1,0 +1,13 @@
+name: License Year Update
+
+on:
+  schedule:
+    - cron: "30 0 1 1 *" # 1 January
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  update:
+    uses: ./.github/workflows/yearly_license.yml
