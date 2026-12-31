@@ -27,7 +27,7 @@
 # Requirements: bash 5.1+, curl, docker, git, jq, GNU coreutils, grep and sed
 #
 # Exit codes:   0 - done, including updates that failed and were reported
-#               1 - a check of the result failed (see add_check), or the arguments or settings are wrong
+#               1 - a check of the result failed (see add_check), a protected file changed, or the arguments or settings are wrong
 # ------------------------------------------------------------------------------
 
 # SC2310: a lookup that fails is handled where it is called, by leaving that version alone
@@ -92,12 +92,13 @@ replace_text() {
 
 declare -A SKIP=() # updates not to run: SKIP[name]="why"
 declare -A HOLD=() # versions to leave alone, by the name of the image or action: HOLD[postgres]="why"
+PROTECTED=()       # git pathspecs of files that no update may touch
 ACTIONS_APPLY=true # false: only report new versions of GitHub Actions
 # shellcheck disable=SC2034  # used by update.d/20-images.sh
 IMAGE_FILES=()     # git pathspecs of files, besides the Dockerfiles, that hold images: "image:version" in quotes, or `image: image:version`
 
 check_settings() {
-    local name
+    local name list
     for name in "${!SKIP[@]}"; do
         [[ -v "UPDATE_TITLES[${name}]" ]] || die "${OVERRIDES}/update.conf skips '${name}', which is not an update (they are: ${UPDATES[*]})"
         [[ -n "${SKIP[${name}]}" ]] || die "${OVERRIDES}/update.conf skips '${name}' without a reason: SKIP[${name}]=\"<why>\""
@@ -105,7 +106,17 @@ check_settings() {
     for name in "${!HOLD[@]}"; do
         [[ -n "${HOLD[${name}]}" ]] || die "${OVERRIDES}/update.conf holds '${name}' without a reason: HOLD[${name}]=\"<why>\""
     done
+    for name in "${PROTECTED[@]}"; do
+        list="$(git ls-files -- "${name}")"
+        [[ -n "${list}" ]] || die "${OVERRIDES}/update.conf protects '${name}', but no file matches it"
+    done
     [[ "${ACTIONS_APPLY}" == true || "${ACTIONS_APPLY}" == false ]] || die "ACTIONS_APPLY must be true or false"
+}
+
+# The names and contents of the protected files, whether git knows of a change or not
+fingerprint_protected() {
+    git -c core.quotePath=false ls-files -z --cached --others --exclude-standard --deduplicate -- "${PROTECTED[@]}" \
+        | sort -z | xargs -0 sha256sum 2>&1 | sha256sum || true
 }
 
 # ── Entry point ───────────────────────────────────────────────────────────────
@@ -172,6 +183,10 @@ main() {
     export UPDATE_NOTES_FILE="${UPDATE_NOTES_FILE:-${TEMP_DIR}/notes}"
     touch "${UPDATE_SUMMARY_FILE}" "${UPDATE_NOTES_FILE}"
 
+    if [[ "${#PROTECTED[@]}" -gt 0 ]]; then
+        # Kept when this script starts again, as an update has run by then
+        export UPDATE_PROTECTED_BEFORE="${UPDATE_PROTECTED_BEFORE:-$(fingerprint_protected)}"
+    fi
     before="$(shared_commit)"
     for name in "${UPDATES[@]}"; do
         # It ran before this version of the script was started
@@ -214,6 +229,10 @@ main() {
         "${check}" || failed_checks=$((failed_checks + 1))
     done
     [[ "${#failed[@]}" -eq 0 ]] || warn "Not updated, see their output: ${failed[*]}"
+    if [[ "${#PROTECTED[@]}" -gt 0 ]]; then
+        after="$(fingerprint_protected)"
+        [[ "${after}" == "${UPDATE_PROTECTED_BEFORE}" ]] || die "An update changed a protected file, which must never happen: ${PROTECTED[*]}"
+    fi
     [[ "${failed_checks}" -eq 0 ]] || die "The updated versions are not consistent"
     echo "✅ Updated. Run the gate to prove the result"
 }

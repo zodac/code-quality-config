@@ -52,6 +52,18 @@ load_settings() {
 # Sets FILES to the project's files that match any of the git pathspecs. New files that aren't in git yet count too, unless
 # ignored. Submodules' files never do, nor files that are deleted but not committed.
 # A failure stops the script: an empty list would pass for "nothing to check".
+PROTECTED=() # git pathspecs of files that find_files leaves out: a setting of the updater
+leave_out_protected() {
+    local file protected
+    local -a found=("${FILES[@]}")
+    protected="$(git -c core.quotePath=false ls-files --cached --others --exclude-standard --deduplicate -- "${PROTECTED[@]}")" \
+        || die "git could not list the protected files: ${PROTECTED[*]}"
+    FILES=()
+    for file in "${found[@]}"; do
+        grep -qxF -- "${file}" <<< "${protected}" || FILES+=("${file}")
+    done
+}
+
 find_files() {
     local list file
     FILES=()
@@ -60,6 +72,7 @@ find_files() {
     while IFS= read -r file; do
         [[ ! -f "${file}" ]] || FILES+=("${file}")
     done <<< "${list}"
+    [[ "${#PROTECTED[@]}" -eq 0 || "${#FILES[@]}" -eq 0 ]] || leave_out_protected
 }
 
 # shellcheck disable=SC2034,SC2312  # used by the scripts that source this file; id does not fail

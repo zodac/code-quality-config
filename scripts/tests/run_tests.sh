@@ -404,6 +404,33 @@ test_modules_cannot_share_a_function() {
     expect_output "99-mine.sh has a function whose name is taken: update_images"
 }
 
+test_update_never_touches_protected_files() {
+    make_project
+    fake_web
+    mkdir -p docker "compose/my app" code-quality-config-overrides/update.d
+    web_tags library_debian 13.4 13.5
+    echo 'FROM debian:13.4' | tee Dockerfile docker/Dockerfile > "compose/my app/Dockerfile"
+    echo '    image: debian:13.4' | tee ci.yml > compose/app.yml
+    echo 'PROTECTED=(compose docker); IMAGE_FILES=("*.yml")' > code-quality-config-overrides/update.conf
+    git add --all
+    expect_exit 0 "${UPDATE}" images
+    expect_line Dockerfile "FROM debian:13.5"
+    expect_line ci.yml "    image: debian:13.5"
+    expect_line docker/Dockerfile "FROM debian:13.4"
+    expect_line "compose/my app/Dockerfile" "FROM debian:13.4"
+    expect_line compose/app.yml "    image: debian:13.4"
+    # An update that finds its files by itself is caught
+    printf 'add_update mine "Mine"\nupdate_mine() { echo x >> compose/app.yml; }\n' > code-quality-config-overrides/update.d/99-mine.sh
+    expect_exit 1 "${UPDATE}" mine
+    expect_output "An update changed a protected file, which must never happen: compose docker"
+    printf 'add_update mine "Mine"\nupdate_mine() { rm docker/Dockerfile; }\n' > code-quality-config-overrides/update.d/99-mine.sh
+    expect_exit 1 "${UPDATE}" mine
+    expect_output "An update changed a protected file"
+    echo 'PROTECTED=(composed)' > code-quality-config-overrides/update.conf
+    expect_exit 1 "${UPDATE}" --list
+    expect_output "protects 'composed', but no file matches it"
+}
+
 test_update_java() {
     make_project
     fake_web

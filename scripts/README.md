@@ -69,6 +69,7 @@ A change of the submodule, the overrides or the wrapper runs every step, even wi
 | `HOLD[name]="why"`    | Leaves one Docker image or GitHub Action alone                                                       |
 | `IMAGE_FILES=(paths)` | More files that pin images, as `"image:version"` or `image: image:version`. Dockerfiles always count |
 | `ACTIONS_APPLY=false` | Only reports new versions of GitHub Actions                                                          |
+| `PROTECTED=(paths)`   | Files that are never updated, as git pathspecs. If one changes all the same, the run fails           |
 
 An Android project has two more: `ANDROID_APP="app/android"`, the directory of the app, and `ANDROID_BUILD=(tasks)`, the Gradle tasks that
 must pass before a new version stays. Use the ones that CI requires. The update needs the project to be laid out as described in
