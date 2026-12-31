@@ -63,14 +63,14 @@ A change of the submodule, the overrides (but not their Markdown) or the wrapper
 
 ### Settings of the updater
 
-| Setting               | What it does                                                                                         |
-|-----------------------|------------------------------------------------------------------------------------------------------|
-| `SKIP[update]="why"`  | Doesn't run the update, and says so                                                                  |
-| `HOLD[name]="why"`    | Leaves one Docker image or GitHub Action alone                                                       |
-| `IMAGE_FILES=(paths)` | More files that pin images, as `"image:version"` or `image: image:version`. Dockerfiles always count |
-| `ACTIONS_APPLY=false` | Only reports new versions of GitHub Actions                                                          |
-| `NPM_PINS=true`       | Also moves the npm packages that `package.json` pins to one version, within their major              |
-| `PROTECTED=(paths)`   | Files that are never updated, as git pathspecs. If one changes all the same, the run fails           |
+| Setting               | What it does                                                                                           |
+|-----------------------|--------------------------------------------------------------------------------------------------------|
+| `SKIP[update]="why"`  | Doesn't run the update, and says so                                                                    |
+| `HOLD[name]="why"`    | Leaves one version alone: an image, Action, Maven artifact or npm package, `java`, `playwright`, `ndk` |
+| `IMAGE_FILES=(paths)` | More files that pin images, as `"image:version"` or `image: image:version`. Dockerfiles always count   |
+| `ACTIONS_APPLY=false` | Only reports new versions of GitHub Actions                                                            |
+| `NPM_PINS=true`       | Also moves the npm packages that `package.json` pins to one version, within their major                |
+| `PROTECTED=(paths)`   | Files that are never updated, as git pathspecs. If one changes all the same, the run fails             |
 
 An Android project has more: `ANDROID_APP="app/android"`, the directory of the app, and `ANDROID_BUILD=(tasks)`, the Gradle tasks that
 must pass before a new version stays. Use the ones that CI requires. A new stable NDK is taken if it can strip the app's native libraries
