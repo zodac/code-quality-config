@@ -283,6 +283,21 @@ test_linter_workflows() {
     check_linter workflows .github/workflows/test.yml "${start}      - run: echo\n" "${start}      - runs: echo\n" 'step must run script'
 }
 
+test_linter_go() {
+    make_project
+    printf 'module example.com/app\n\ngo 1.27\n' > go.mod
+    printf '// Package app does nothing.\npackage app\n' > app.go
+    expect_exit 0 "${GATE}" go:lint
+    printf '// Package app does nothing.\npackage app\nvar  X = 1\n' > app.go
+    expect_exit 1 "${GATE}" go:lint
+    expect_output "Not gofmt-ed:"
+    printf 'FROM --platform=$BUILDPLATFORM golang:1.26.9-alpine AS build\n' > Dockerfile
+    fake_docker
+    expect_exit 0 "${GATE}" -v go
+    expect_output "golang:1.26.9-trixie"
+    expect_output "govulncheck@"
+}
+
 # ── The updater ───────────────────────────────────────────────────────────────
 
 # A curl that answers from the files in ../web: the address with everything but letters and digits replaced by `_`
@@ -313,6 +328,7 @@ test_update_images() {
     printf 'IMAGE_FILES=("ci/*")\nHOLD[postgres]="needs a migration"\n' > "${OVERRIDES}/update.conf"
     printf 'FROM golang:1.27.4-alpine AS build\nFROM ${BASE_IMAGE}\nFROM build\nFROM eclipse-temurin:27_35-jdk\nFROM distroless/base:nonroot\nFROM nginx:1.30\n' > Dockerfile
     printf 'GO="golang:1.27.4-trixie"\nDB="postgres:18.1"\nURL="http://localhost:80"\nLONG="golang:1.27.4-trixie-extra"\n' > ci/run.sh
+    printf 'services:\n  proxy:\n    image: nginx:1.30 # the proxy\n' > ci/compose.yml
     # Newer: a pre-release, a version that only exists for one of the suffixes, and a new major
     web_tags library_golang 1.27.4-alpine 1.27.4-trixie 1.27.5-alpine 1.27.5-trixie 1.27.10-alpine 1.28.0-rc1-alpine 2.0.0-alpine 2.0.0-trixie \
         1.27.4-trixie-extra
@@ -323,6 +339,7 @@ test_update_images() {
     expect_line Dockerfile "FROM golang:1.27.4-alpine AS build"
     expect_line Dockerfile "FROM eclipse-temurin:27.0.1.1_4-jdk"
     expect_line Dockerfile "FROM nginx:1.31"
+    expect_line ci/compose.yml "    image: nginx:1.31 # the proxy"
     expect_line ci/run.sh 'DB="postgres:18.1"'
     expect_line ci/run.sh 'URL="http://localhost:80"'
     expect_output "held by update.conf: needs a migration"

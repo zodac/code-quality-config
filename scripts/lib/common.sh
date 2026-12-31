@@ -56,3 +56,31 @@ find_files() {
         [[ ! -f "${file}" ]] || FILES+=("${file}")
     done <<< "${list}"
 }
+
+# shellcheck disable=SC2034,SC2312  # used by the scripts that source this file; id does not fail
+HOST_USER="$(id -u):$(id -g)"
+
+# A directory that is kept between runs, for what a tool downloads or builds. Shared by every project.
+cache_dir() {
+    local dir="${GATE_CACHE_DIR:-${XDG_CACHE_HOME:-${HOME}/.cache}/code-quality-gate}/${1}"
+    mkdir -p "${dir}"
+    echo "${dir}"
+}
+
+# The image of a language, in the version that the project's own Dockerfiles use, or else the shared one: its name in
+# scripts/lib/images.sh, then the suffix to use instead of the Dockerfile's (optional)
+project_image() {
+    local version="" pattern="^FROM\\s+(--platform=\\S+\\s+)?${1}:\\K[0-9][^\\s@]*"
+    find_files '*Dockerfile'
+    if [[ "${#FILES[@]}" -gt 0 ]]; then
+        version="$(grep -hoP "${pattern}" "${FILES[@]}" | sort -V | tail -n 1 || true)"
+    fi
+    if [[ -z "${version}" ]]; then
+        # shellcheck disable=SC2154  # in lib/images.sh
+        echo "${IMAGES[${1}]}"
+    elif [[ -n "${2:-}" ]]; then
+        echo "${1}:${version%%-*}${2}"
+    else
+        echo "${1}:${version}"
+    fi
+}

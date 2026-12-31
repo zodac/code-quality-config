@@ -37,6 +37,8 @@ shopt -s inherit_errexit
 
 # shellcheck source=lib/common.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh"
+# shellcheck source=lib/images.sh
+source "${SHARED_DIR}/scripts/lib/images.sh"
 # shellcheck source=lib/registry.sh
 source "${SHARED_DIR}/scripts/lib/registry.sh"
 
@@ -92,7 +94,7 @@ declare -A SKIP=() # updates not to run: SKIP[name]="why"
 declare -A HOLD=() # versions to leave alone, by the name of the image or action: HOLD[postgres]="why"
 ACTIONS_APPLY=true # false: only report new versions of GitHub Actions
 # shellcheck disable=SC2034  # used by update.d/20-images.sh
-IMAGE_FILES=()     # git pathspecs of files, besides the Dockerfiles, that hold "image:version" in quotes
+IMAGE_FILES=()     # git pathspecs of files, besides the Dockerfiles, that hold images: "image:version" in quotes, or `image: image:version`
 
 check_settings() {
     local name

@@ -56,17 +56,18 @@ Rules files that the project has of its own (Checkstyle suppressions, for exampl
 | `EXCLUDE[step]="path/*"` | Leaves files out: git pathspecs separated by spaces. `EXCLUDE[all]` is for every step     |
 | `RULES[step]="file"`     | Uses the project's rules instead of the shared ones                                       |
 | `CHANGED_ONLY=true`      | Runs only the steps whose files changed since the last `X.Y.Z` tag. `--all` runs them all |
+| `GO_FLAGS="-tags=x"`     | More of Go's flags, for the Go steps                                                      |
 
 A change of the submodule, the overrides or the wrapper runs every step, even with `CHANGED_ONLY`.
 
 ### Settings of the updater
 
-| Setting               | What it does                                                                         |
-|-----------------------|--------------------------------------------------------------------------------------|
-| `SKIP[update]="why"`  | Doesn't run the update, and says so                                                  |
-| `HOLD[name]="why"`    | Leaves one Docker image or GitHub Action alone                                       |
-| `IMAGE_FILES=(paths)` | More files that pin images, as `"image:version"` in quotes. Dockerfiles always count |
-| `ACTIONS_APPLY=false` | Only reports new versions of GitHub Actions                                          |
+| Setting               | What it does                                                                                         |
+|-----------------------|------------------------------------------------------------------------------------------------------|
+| `SKIP[update]="why"`  | Doesn't run the update, and says so                                                                  |
+| `HOLD[name]="why"`    | Leaves one Docker image or GitHub Action alone                                                       |
+| `IMAGE_FILES=(paths)` | More files that pin images, as `"image:version"` or `image: image:version`. Dockerfiles always count |
+| `ACTIONS_APPLY=false` | Only reports new versions of GitHub Actions                                                          |
 
 ### Add a step or an update
 
@@ -84,14 +85,18 @@ step_sql() {
 - `add_step <name> <title> [pathspec...]` adds a step that runs `step_<name>`, with the files that match as its arguments. Without
   pathspecs it always runs. In the function's name, `:` and `-` become `_`.
 - `add_update <name> <title> [pathspec...]` does the same for the updater, with `update_<name>`.
+- Any `docker run` options that a step needs for `run_image` go in a `local -a DOCKER_ARGS`.
+- `project_image golang -trixie` is the version of Go in the project's Dockerfiles, with that suffix. `node` works too.
+- `cache_dir <name>` is a directory that is kept between runs.
 - The function runs from the root of the project, and stops at its first command that fails.
 - Steps run at the same time as each other, so they can't share a container's name or a build directory. Updates run one at a time, in
   the order of their file names.
 
-| For steps                     | What it does                                               |
-|-------------------------------|------------------------------------------------------------|
-| `run_image <image> <args...>` | Runs a container in the project, which is read-only to it  |
-| `rules_for <step> <file>`     | The project's rules file (`RULES`), or else the shared one |
+| For steps                     | What it does                                                                                  |
+|-------------------------------|-----------------------------------------------------------------------------------------------|
+| `run_image <image> <args...>` | Runs a container in the project, which is read-only to it                                     |
+| `rules_for <step> <file>`     | The project's rules file (`RULES`), or else the shared one                                    |
+| `scan_image <image>`          | Scans an image that the step has built with Grype. `RULES[grype]` is what the project ignores |
 
 | For updates                          | What it does                                                                   |
 |--------------------------------------|--------------------------------------------------------------------------------|

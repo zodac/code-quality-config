@@ -62,11 +62,26 @@ add_step() {
     STEP_PATHS["${name}"]="$(printf '%s\n' "${@}")"
 }
 
-# Runs a command in a linter's image (a name in scripts/lib/images.sh, or any image), in the project's root, which is read-only
+# Runs a command in a linter's image (a name in scripts/lib/images.sh, or any image), in the project's root, which is read-only.
+# A step can have more options for `docker run`, in a `local -a DOCKER_ARGS`.
 run_image() {
     local image="${IMAGES[${1}]:-${1}}"
     shift
-    docker run --rm --init --quiet --label "${RUN_LABEL}" -v "${REPO_ROOT}:/repo:ro" -w /repo "${image}" "${@}"
+    docker run --rm --init --quiet --label "${RUN_LABEL}" -v "${REPO_ROOT}:/repo:ro" -w /repo \
+        "${DOCKER_ARGS[@]}" "${image}" "${@}"
+}
+
+# Scans an image that a step has built for known vulnerabilities. What the project ignores is in RULES[grype], and goes on top of the
+# shared settings.
+scan_image() {
+    local cache group
+    local -a DOCKER_ARGS=() configs=(--config "${SHARED}/docker/.grype.yaml")
+    [[ ! -v "RULES[grype]" ]] || configs=(--config "${RULES[grype]}" "${configs[@]}")
+    cache="$(cache_dir grype)"
+    group="$(stat -c %g /var/run/docker.sock)"
+    DOCKER_ARGS=(-u "${HOST_USER}" --group-add "${group}" --tmpfs /tmp:mode=1777 -e HOME=/tmp -e GRYPE_DB_CACHE_DIR=/grype-db
+        -v "${cache}:/grype-db" -v /var/run/docker.sock:/var/run/docker.sock:ro)
+    run_image grype "${configs[@]}" "docker:${1}"
 }
 
 # The rules file for a step: the project's (RULES in gate.conf) or else the shared one, whose path in this repository is given
@@ -80,12 +95,15 @@ rules_for() {
 
 declare -A SKIP=() EXCLUDE=() RULES=()
 CHANGED_ONLY=false
+# shellcheck disable=SC2034  # used by gate.d/go.sh
+GO_FLAGS="" # more of Go's flags, such as build tags
+DOCKER_ARGS=()
 
 # A setting for a step that doesn't exist is a mistake, or left over from a step that is gone: either way it does nothing
 check_settings() {
     local name
     for name in "${!SKIP[@]}" "${!EXCLUDE[@]}" "${!RULES[@]}"; do
-        [[ "${name}" == "all" && -v "EXCLUDE[all]" ]] || [[ -v "STEP_TITLES[${name}]" ]] || is_group "${name}" \
+        [[ "${name}" == "all" && -v "EXCLUDE[all]" || "${name}" == "grype" && -v "RULES[grype]" ]] || [[ -v "STEP_TITLES[${name}]" ]] || is_group "${name}" \
             || die "${OVERRIDES}/gate.conf has a setting for '${name}', which is not a step (the steps are: ${STEPS[*]})"
     done
     for name in "${!SKIP[@]}"; do

@@ -2,7 +2,8 @@
 # SC2310: a lookup that fails is handled where it is called, by leaving that version alone
 # shellcheck disable=SC2310
 #
-# Docker images: the FROM lines of every Dockerfile, and any "image:version" in quotes in the files of IMAGE_FILES (update.conf).
+# Docker images: the FROM lines of every Dockerfile, and in the files of IMAGE_FILES (update.conf) any "image:version" in quotes,
+# or `image: image:version` as in Compose files.
 #
 # An image moves to the newest version with the same major, the same number of parts (1.27 stays X.Y) and the same suffix
 # (-alpine). Everything that pins the same image moves together, to the newest version that exists for all of their suffixes:
@@ -32,7 +33,8 @@ pinned_images() {
         PINS+="$(grep -hoP "^#\s*syntax=\K[a-z0-9][a-z0-9./_-]*:${VERSION_TAG}(@sha256:[0-9a-f]{64})?(?=\s|$)" "${dockerfiles[@]}" || true)"$'\n'
     fi
     if [[ "${#others[@]}" -gt 0 ]]; then
-        PINS+="$(grep -hoP "[\"']\K[a-z0-9][a-z0-9./_-]*:${VERSION_TAG}(@sha256:[0-9a-f]{64})?(?=[\"'])" "${others[@]}" || true)"
+        PINS+="$(grep -hoP "[\"']\K[a-z0-9][a-z0-9./_-]*:${VERSION_TAG}(@sha256:[0-9a-f]{64})?(?=[\"'])" "${others[@]}" || true)"$'\n'
+        PINS+="$(grep -hoP "^\s*(-\s+)?image:\s+\K[a-z0-9][a-z0-9./_-]*:${VERSION_TAG}(@sha256:[0-9a-f]{64})?(?=\s|$)" "${others[@]}" || true)"
     fi
     PINS="$(sort -u <<< "${PINS}" | sed '/^$/d')"
 }
