@@ -121,6 +121,7 @@ verify_build() {
         set_gradle_version "${kind}" "${key}" "${chosen}"
         if [[ "${chosen}" == "${old}" ]]; then
             warn "${key} held at ${old} - every newer version breaks the build (${new} is the newest)"
+            note "${key}: ${new} breaks the build, as does every other newer version (now ${old})"
         else
             warn "${key} ${old} → ${chosen} instead: the newest that builds (${new} breaks it)"
         fi
