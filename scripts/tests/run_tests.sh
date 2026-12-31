@@ -602,6 +602,28 @@ test_update_node_and_npm_pins() {
     expect_line package.json '    "c": "^1.0.0",'
 }
 
+test_update_alpine_packages() {
+    make_project
+    fake docker 'printf "imagemagick:\n  Candidate: 7.1.2.38-r0\nwebp:\n  Candidate: 1.5.0-r0\n"'
+    printf 'FROM node:26.15.1-alpine\n# BEGIN ALPINE PACKAGES\nRUN apk add --no-cache \\\n    imagemagick="7.1.2.1-r0" \\\n    webp="1.5.0-r0"\n# END ALPINE PACKAGES\n' > Dockerfile
+    expect_exit 0 "${UPDATE}" packages
+    expect_line Dockerfile '    imagemagick="7.1.2.38-r0" \'
+    expect_line Dockerfile '    webp="1.5.0-r0"'
+}
+
+test_update_maven_parent() {
+    make_project
+    fake_web
+    fake docker ':'
+    printf '<project>\n  <parent>\n    <groupId>net.zodac</groupId>\n    <artifactId>parent-pom</artifactId>\n    <version>1.2.4</version>\n  </parent>\n  <version>1.0.0</version>\n  <java-release>27</java-release>\n  <maven-release>3.10.3</maven-release>\n</project>\n' > pom.xml
+    echo '<version>1.2.4</version><version>1.2.10</version><version>1.3.0-rc1</version><version>2.0.0</version>' | sed 's/></>\n</g' \
+        > ../web/repo1_maven_org_maven2_net_zodac_parent_pom_maven_metadata_xml
+    expect_exit 0 "${UPDATE}" maven
+    expect_line pom.xml "    <version>1.2.10</version>"
+    expect_line pom.xml "  <version>1.0.0</version>"
+    expect_output "parent-pom: new major version 2.0.0 (now 1.2.10)"
+}
+
 test_update_requirements() {
     make_project
     fake_web

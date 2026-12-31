@@ -2,8 +2,8 @@
 # SC2310: a lookup that fails is handled where it is called, by leaving that version alone
 # shellcheck disable=SC2310
 #
-# Debian and Ubuntu packages, pinned as name="version" between `# BEGIN DEBIAN PACKAGES` and `# END DEBIAN PACKAGES` in a Dockerfile
-# (or UBUNTU). A block's versions come from the image that its build stage starts FROM. If one of its packages has none, the whole
+# Debian, Ubuntu and Alpine packages, pinned as name="version" between `# BEGIN DEBIAN PACKAGES` and `# END DEBIAN PACKAGES` in a Dockerfile
+# (or UBUNTU, or ALPINE). A block's versions come from the image that its build stage starts FROM. If one of its packages has none, the whole
 # block stays as it is, as half of it could not be installed together.
 #
 # The sandbox's Dockerfile is not here but in 40-sandbox.sh.
@@ -11,14 +11,14 @@
 set -euo pipefail
 shopt -s inherit_errexit
 
-add_update packages "Debian packages" '*Dockerfile' ':(exclude)ai-sandbox-configuration/*'
+add_update packages "Debian, Ubuntu and Alpine packages" '*Dockerfile' ':(exclude)ai-sandbox-configuration/*'
 
 # One line for each package: the line of its block's start, the image of its stage, and its name
 pinned_packages() {
     awk '
         /^FROM / { image = $2; if (image ~ /^--platform/) image = $3 }
-        /^# BEGIN (DEBIAN|UBUNTU) PACKAGES/ { block = NR }
-        /^# END (DEBIAN|UBUNTU) PACKAGES/ { block = 0 }
+        /^# BEGIN (DEBIAN|UBUNTU|ALPINE) PACKAGES/ { block = NR }
+        /^# END (DEBIAN|UBUNTU|ALPINE) PACKAGES/ { block = 0 }
         block && match($0, /^[ \t]+[a-z0-9][a-z0-9.+-]*="/) {
             name = substr($0, RSTART, RLENGTH - 2)
             gsub(/[ \t]/, "", name)
@@ -32,6 +32,15 @@ package_versions() {
     shift
     # shellcheck disable=SC2016  # expanded by the container's shell
     docker run --rm --quiet --user root --entrypoint sh "${image}" -euc '
+        if [ -f /etc/alpine-release ]; then
+            apk update --quiet
+            for name in "$@"; do
+                echo "${name}:"
+                # Every version in the repositories, as `name-1.2.3-r0`
+                apk search --exact "${name}" | sort -V | tail -n 1 | sed "s/^.*-\([^-]*-r[0-9]*\)$/  Candidate: \1/"
+            done
+            exit 0
+        fi
         export DEBIAN_FRONTEND=noninteractive
         apt-get update -qq >/dev/null
         case " $* " in *" docker-"* | *" containerd.io "*)
@@ -66,7 +75,7 @@ update_block() {
         # Only in this block, as another stage can have the same package from another release
         old="$(BLOCK="${block}" NAME="${name}" NEW="${new}" perl -i -ne '
             $in = 1 if $. == $ENV{BLOCK};
-            $in = 0 if /^# END (DEBIAN|UBUNTU) PACKAGES/;
+            $in = 0 if /^# END (DEBIAN|UBUNTU|ALPINE) PACKAGES/;
             print STDERR $2 if $in && s/^(\s+\Q$ENV{NAME}\E=")([^"]*)"/$1$ENV{NEW}"/;
             print;' "${file}" 2>&1)"
         report "${name} (${file})" "${old}" "${new}"
