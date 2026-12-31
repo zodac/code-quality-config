@@ -59,7 +59,7 @@ Rules files that the project has of its own (Checkstyle suppressions, for exampl
 | `MAVEN_GOALS=(goals)`    | What the `java` step runs. Default: `clean verify -Dall`, for the linters and tests of parent-pom |
 | `GO_FLAGS="-tags=x"`     | More of Go's flags, for the Go steps                                                              |
 
-A change of the submodule, the overrides or the wrapper runs every step, even with `CHANGED_ONLY`.
+A change of the submodule, the overrides (but not their Markdown) or the wrapper runs every step, even with `CHANGED_ONLY`.
 
 ### Settings of the updater
 
@@ -100,6 +100,7 @@ step_sql() {
   pathspecs it always runs. In the function's name, `:` and `-` become `_`.
 - `also_runs_for <name> <pathspec...>` names more files whose changes must run the step again, for `CHANGED_ONLY`.
 - `add_update <name> <title> [pathspec...]` does the same for the updater, with `update_<name>`.
+- `ignores_lines <name> <pattern...>` names lines (`grep -E`) whose change doesn't make the step run again: comments, for example.
 - `runs_after <name> <step...>` makes a step wait for others, if those run too. If one of them fails, it doesn't run.
 - `runs_alone <name>` runs a step when all others are done, with nothing beside it: for performance tests, for example.
 - Any `docker run` options that a step needs for `run_image` go in a `local -a DOCKER_ARGS`.

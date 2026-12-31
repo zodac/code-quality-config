@@ -50,7 +50,7 @@ RUN_LABEL="code-quality-gate=${$}-${RANDOM}"
 # ── For the modules ───────────────────────────────────────────────────────────
 
 STEPS=()
-declare -A STEP_TITLES=() STEP_PATHS=() STEP_ALSO=() STEP_AFTER=() STEP_ALONE=()
+declare -A STEP_TITLES=() STEP_PATHS=() STEP_ALSO=() STEP_AFTER=() STEP_ALONE=() STEP_IGNORES=()
 
 # Adds a step: its name, what it does, and the git pathspecs of the files it is for. It runs the function step_<name>, with
 # those files as its arguments (`:` and `-` in the name become `_`). Without pathspecs it always runs, with no arguments.
@@ -69,6 +69,13 @@ also_runs_for() {
     local name="${1}"
     shift
     STEP_ALSO["${name}"]="$(printf '%s\n' "${@}")"
+}
+
+# With CHANGED_ONLY, lines that match one of these patterns (grep -E) aren't a change for a step: comments, for example
+ignores_lines() {
+    local name="${1}"
+    shift
+    STEP_IGNORES["${name}"]="$(printf '%s\n' "${@}")"
 }
 
 # Makes a step wait for others, if those run as well. It doesn't run if one of them fails.
@@ -124,8 +131,8 @@ DOCKER_ARGS=()
 check_settings() {
     local name
     # shellcheck disable=SC2068  # names of steps, separated by spaces
-    for name in "${!STEP_AFTER[@]}" "${!STEP_ALONE[@]}" ${STEP_AFTER[@]}; do
-        [[ -v "STEP_TITLES[${name}]" ]] || die "A module's runs_after or runs_alone names '${name}', which is not a step (the steps are: ${STEPS[*]})"
+    for name in "${!STEP_AFTER[@]}" "${!STEP_ALONE[@]}" "${!STEP_IGNORES[@]}" ${STEP_AFTER[@]}; do
+        [[ -v "STEP_TITLES[${name}]" ]] || die "A module's runs_after, runs_alone or ignores_lines names '${name}', which is not a step (the steps are: ${STEPS[*]})"
     done
     for name in "${!SKIP[@]}" "${!EXCLUDE[@]}" "${!RULES[@]}"; do
         [[ "${name}" == "all" && -v "EXCLUDE[all]" || "${name}" == "grype" && -v "RULES[grype]" ]] || [[ -v "STEP_TITLES[${name}]" ]] || is_group "${name}" \
@@ -169,6 +176,23 @@ has_changed() {
     [[ -n "${changed}" ]]
 }
 
+# Whether a change of those files matters to a step: not if every line in it is one that the step ignores
+matters_to() {
+    local step="${1}" since="${2}" new diff
+    shift 2
+    has_changed "${since}" "${@}" || return 1
+    [[ -n "${STEP_IGNORES[${step}]:-}" ]] || return 0
+    # A file that is new, deleted, renamed, binary or has another mode always matters
+    new="$(git diff --summary --no-renames "${since}" -- "${@}" && git ls-files --others --exclude-standard -- "${@}")" \
+        || die "git could not tell what changed since ${since}"
+    [[ -z "${new}" ]] || return 0
+    diff="$(git diff --unified=0 --no-color --no-ext-diff --no-renames "${since}" -- "${@}")" || die "git could not tell what changed since ${since}"
+    ! grep -q '^Binary files ' <<< "${diff}" || return 0
+    diff="$(sed -nE '/^diff --git /,/^\+\+\+ /d; s/^[+-]//p' <<< "${diff}" | grep -vE '^[[:space:]]*$' || true)"
+    diff="$(grep -vE -f <(echo "${STEP_IGNORES[${step}]}" || true) <<< "${diff}" || true)"
+    [[ -n "${diff}" ]]
+}
+
 declare -A REASONS=() # why a step won't run; not set if it will
 
 decide() {
@@ -177,7 +201,7 @@ decide() {
     if [[ "${CHANGED_ONLY}" == true && "${SHARED}" != "." ]]; then
         since="$(last_release)"
         # A change of the rules, of a linter's version or of the settings can affect any file
-        if [[ -n "${since}" ]] && has_changed "${since}" "${SHARED}" "${OVERRIDES}" .github/scripts/lint_and_tests.sh; then
+        if [[ -n "${since}" ]] && has_changed "${since}" "${SHARED}" "${OVERRIDES}" .github/scripts/lint_and_tests.sh ":(exclude)${OVERRIDES}/*.md"; then
             since=""
         fi
     fi
@@ -194,10 +218,10 @@ decide() {
             [[ -v "CHOSEN[${step}]" || -v "CHOSEN[${step%%:*}]" ]] || REASONS["${step}"]="not chosen"
         elif [[ -v "SKIP[${step}]" || -v "SKIP[${step%%:*}]" ]]; then
             REASONS["${step}"]="skipped by gate.conf: ${SKIP[${step}]:-${SKIP[${step%%:*}]:-}}"
-        elif [[ -n "${since}" && "${#PATHS[@]}" -gt 0 ]] && ! has_changed "${since}" "${PATHS[@]}"; then
+        elif [[ -n "${since}" && "${#PATHS[@]}" -gt 0 ]] && ! matters_to "${step}" "${since}" "${PATHS[@]}"; then
             if [[ -n "${STEP_ALSO[${step}]:-}" ]]; then
                 mapfile -t also <<< "${STEP_ALSO[${step}]}"
-                ! has_changed "${since}" "${also[@]}" || continue
+                ! matters_to "${step}" "${since}" "${also[@]}" || continue
             fi
             REASONS["${step}"]="nothing changed since ${since}"
         fi

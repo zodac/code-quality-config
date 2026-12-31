@@ -3,6 +3,8 @@
 
 add_step java "Lints and tests of the Maven project" pom.xml
 also_runs_for java '*/pom.xml' '*src/*'
+# The project's own version, which every release moves: indented once, unlike the versions of anything else
+ignores_lines java '^(    |\t)<version>[^<]*</version>[[:space:]]*$'
 
 step_java() {
     local java maven

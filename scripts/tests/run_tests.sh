@@ -307,6 +307,47 @@ test_gate_changed_only() {
     expect_output "Checking: markdown python shell"
 }
 
+test_gate_ignores_insignificant_changes() {
+    make_project
+    mkdir -p code-quality-config-overrides/gate.d
+    cat > code-quality-config-overrides/gate.d/x.sh << 'EOF'
+add_step x "X" '*.txt'
+step_x() { :; }
+ignores_lines x '^[[:space:]]*//' '^    <version>'
+EOF
+    printf 'code\n// one\n    <version>1</version>\n        <version>5</version>\n' > a.txt
+    git add --all
+    git commit --quiet --message release
+    git tag 1.0.0
+    expect_x() {
+        expect_exit 0 "${GATE}" --changed --list
+        expect_output "${1}  x:"
+        git reset --quiet --hard 1.0.0
+        git clean --quiet --force
+    }
+    sed -i 's/one/two/; s/>1</>2</; $a\\' a.txt
+    git commit --quiet --all --message bump
+    expect_x "⏭️"
+    sed -i 's/>5</>6</' a.txt
+    expect_x "▶"
+    sed -i 's/code/-- code/' a.txt
+    expect_x "▶"
+    echo '// only a comment' > new.txt
+    expect_x "▶"
+    git mv a.txt b.txt
+    expect_x "▶"
+    chmod +x a.txt
+    expect_x "▶"
+    git rm --quiet a.txt
+    echo code > b.txt
+    expect_x "▶"
+    # Documentation of the overrides changes nothing, its settings do
+    echo '# Notes' > code-quality-config-overrides/README.md
+    expect_x "⏭️"
+    echo '# setting' > code-quality-config-overrides/gate.conf
+    expect_x "▶"
+}
+
 test_gate_fails_without_git() {
     make_project
     fake_docker
