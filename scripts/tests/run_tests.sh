@@ -137,7 +137,9 @@ runs_after second first
 step_first() { sleep 0.3; record first; [[ ! -e output.d/fail ]]; }
 step_second() { record second; }
 step_last() { record last; }
-step_other() { trap 'record "other stopped"; exit 1' TERM; record "other starts"; sleep "$(cat output.d/other)" & wait "${!}"; record "other ends"; }
+step_other() { trap 'record "other stopped"; exit 1' TERM; record "other starts"; other_takes "$(cat output.d/other)" & wait "${!}"; record "other ends"; }
+# A number of seconds, or until the step "last" has run
+other_takes() { [[ "${1}" == last ]] || exec sleep "${1}"; timeout 30 bash -c 'until grep -qx last output.d/order; do sleep 0.05; done'; }
 step_perf() { record "perf starts"; sleep 0.2; record "perf ends"; }
 EOF
     mkdir output.d
@@ -147,8 +149,12 @@ EOF
 
 test_gate_runs_steps_in_order() {
     make_ordered_project
+    # This one runs beside the others until the last of them is done, and only then may perf start
+    echo last > output.d/other
     expect_exit 0 "${GATE}" first second last other perf
-    [[ "$(tr '\n' ',' < output.d/order)" == "other starts,first,second,last,other ends,perf starts,perf ends," ]] || fail "wrong order" "$(cat output.d/order)"
+    [[ "$(grep -v "other starts" output.d/order | tr '\n' ',')" == "first,second,last,other ends,perf starts,perf ends," ]] \
+        || fail "wrong order" "$(cat output.d/order)"
+    echo 0 > output.d/other
     # A step that isn't chosen isn't waited for
     rm output.d/order
     expect_exit 0 "${GATE}" last
