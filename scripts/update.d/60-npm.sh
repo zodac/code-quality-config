@@ -2,7 +2,7 @@
 # SC2310: a lookup that fails is handled where it is called, by leaving that version alone
 # shellcheck disable=SC2310
 #
-# npm packages, direct and indirect, within what package.json allows. New majors are reported. After 20-images.sh, as it runs in the version
+# npm packages, direct and indirect, within what package.json allows, and with NPM_PINS=true also those it pins to one version. New majors are reported. After 20-images.sh, as it runs in the version
 # of Node.js that the project's Dockerfiles have by then.
 #
 # @playwright/test is pinned exactly in projects that run it in Playwright's Docker image, as the two must have the same version. It only
@@ -25,6 +25,31 @@ follow_playwright() {
     fi
 }
 
+# Moves the packages that package.json pins to one version (1.2.3, without ^ or ~), which npm leaves alone: to the newest one of the same
+# major that isn't above the package's own latest release
+move_pins() {
+    local package="${1}" name current data latest newest
+    while read -r name current; do
+        [[ "${name}" != "@playwright/test" ]] || continue # follow_playwright moves it
+        if [[ -v "HOLD[${name}]" ]]; then
+            echo "  ${name}: held by update.conf: ${HOLD[${name}]}"
+            continue
+        fi
+        if ! data="$(curl_get -H 'Accept: application/vnd.npm.install-v1+json' "https://registry.npmjs.org/${name/\//%2f}")" \
+            || ! latest="$(jq -er '."dist-tags".latest' <<< "${data}")"; then
+            warn "${name}: its versions were not found"
+            return 1
+        fi
+        # Deprecated versions are often withdrawn ones
+        newest="$(jq -r '.versions | to_entries[] | select(.value.deprecated | not) | .key' <<< "${data}" | stable_only \
+            | grep -E "^${current%%.*}\.[0-9]+\.[0-9]+$" | while IFS= read -r version; do is_newer "${version}" "${latest}" || echo "${version}"; done \
+            | highest_version || true)"
+        if [[ -n "${newest}" ]] && is_newer "${newest}" "${current}"; then
+            NAME="${name}" VERSION="${newest}" perl -pi -e 's/^(\s*"\Q$ENV{NAME}\E":\s*")[0-9][^"]*"/$1$ENV{VERSION}"/' "${package}"
+        fi
+    done < <(jq -r '(.dependencies // {}) + (.devDependencies // {}) | to_entries[] | select(.value | test("^[0-9]+[.][0-9]+[.][0-9]+$")) | "\(.key) \(.value)"' "${package}" || true)
+}
+
 update_npm() {
     local lock dir image before name old new latest outdated
     image="$(project_image node)"
@@ -32,6 +57,8 @@ update_npm() {
         dir="$(dirname "${lock}")"
         before="$(<"${lock}")"
         follow_playwright "${dir}/package.json" || warn "Playwright's version was not found"
+        # shellcheck disable=SC2154  # NPM_PINS is set by update.sh
+        [[ "${NPM_PINS}" != true ]] || move_pins "${dir}/package.json"
         # shellcheck disable=SC2154  # HOST_USER is set by common.sh
         docker run --rm --quiet -u "${HOST_USER}" -e HOME=/tmp -v "${PWD}/${dir}:/src" -w /src "${image}" \
             npm update --save --package-lock-only --ignore-scripts --no-audit --no-fund >/dev/null

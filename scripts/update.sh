@@ -94,6 +94,8 @@ declare -A SKIP=() # updates not to run: SKIP[name]="why"
 declare -A HOLD=() # versions to leave alone, by the name of the image or action: HOLD[postgres]="why"
 PROTECTED=()       # git pathspecs of files that no update may touch
 ACTIONS_APPLY=true # false: only report new versions of GitHub Actions
+# shellcheck disable=SC2034  # used by update.d/60-npm.sh
+NPM_PINS=false     # whether npm packages pinned to one version (1.2.3) move as well, within their major
 # shellcheck disable=SC2034  # used by update.d/20-images.sh
 IMAGE_FILES=()     # git pathspecs of files, besides the Dockerfiles, that hold images: "image:version" in quotes, or `image: image:version`
 
