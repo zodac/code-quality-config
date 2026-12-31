@@ -6,8 +6,10 @@
 #
 # Go is the version in the project's Dockerfiles. GO_FLAGS in gate.conf has its build tags, if it needs any.
 
-add_step go:lint "gofmt, go vet and golangci-lint on the Go modules" '*go.mod' '*.go' '*go.sum'
-add_step go:vuln "govulncheck on the Go modules" '*go.mod' '*.go' '*go.sum'
+add_step go:lint "gofmt, go vet and golangci-lint on the Go modules" '*go.mod'
+add_step go:vuln "govulncheck on the Go modules" '*go.mod'
+also_runs_for go:lint '*.go' '*go.sum'
+also_runs_for go:vuln '*.go' '*go.sum'
 
 # Runs a command in the directory of each module, as the current user, with Go's caches kept between runs: the image, then the command
 in_go_modules() {

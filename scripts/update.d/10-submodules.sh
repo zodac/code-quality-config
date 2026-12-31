@@ -49,6 +49,10 @@ update_submodules() {
             warn "${path} has no X.Y.Z tags, skipping"
             continue
         fi
+        if [[ "${current}" != "${newest}" ]] && git -C "${path}" merge-base --is-ancestor "refs/tags/${newest}" HEAD; then
+            echo "  ${path}: ${current} (ahead of its newest release, ${newest})"
+            continue
+        fi
         if [[ "${current}" != "${newest}" ]] && ! move_submodule "${path}" "${newest}"; then
             warn "${path} could not be moved to ${newest}"
             failed=1

@@ -22,3 +22,5 @@ declare -gA IMAGES=(
 # Tools that have no image of their own. Kept current by code-quality-config-overrides/update.d/50-tools.sh
 # shellcheck disable=SC2034  # used by the scripts that source this file
 GOVULNCHECK_VERSION="v1.11.0"
+# shellcheck disable=SC2034
+ESLINT_VERSION="10.17.0"

@@ -15,6 +15,8 @@ shopt -s inherit_errexit
 
 add_update images "Docker images"
 
+# With a letter in it, unlike the ports in "8080:80"
+IMAGE_NAME='(?=[0-9._/-]*[a-z])[a-z0-9][a-z0-9./_-]*'
 VERSION_TAG='v?[0-9]+([._][0-9]+)*([.-][A-Za-z0-9._-]+)?'
 
 # Every image:tag, one per line, that the files pin
@@ -29,12 +31,12 @@ pinned_images() {
     PIN_FILES=("${dockerfiles[@]}" "${others[@]}")
     PINS=""
     if [[ "${#dockerfiles[@]}" -gt 0 ]]; then
-        PINS+="$(grep -hoP "^FROM\s+(--platform=\S+\s+)?\K[a-z0-9][a-z0-9./_-]*:${VERSION_TAG}(@sha256:[0-9a-f]{64})?(?=\s|$)" "${dockerfiles[@]}" || true)"$'\n'
-        PINS+="$(grep -hoP "^#\s*syntax=\K[a-z0-9][a-z0-9./_-]*:${VERSION_TAG}(@sha256:[0-9a-f]{64})?(?=\s|$)" "${dockerfiles[@]}" || true)"$'\n'
+        PINS+="$(grep -hoP "^FROM\s+(--platform=\S+\s+)?\K${IMAGE_NAME}:${VERSION_TAG}(@sha256:[0-9a-f]{64})?(?=\s|$)" "${dockerfiles[@]}" || true)"$'\n'
+        PINS+="$(grep -hoP "^#\s*syntax=\K${IMAGE_NAME}:${VERSION_TAG}(@sha256:[0-9a-f]{64})?(?=\s|$)" "${dockerfiles[@]}" || true)"$'\n'
     fi
     if [[ "${#others[@]}" -gt 0 ]]; then
-        PINS+="$(grep -hoP "[\"']\K[a-z0-9][a-z0-9./_-]*:${VERSION_TAG}(@sha256:[0-9a-f]{64})?(?=[\"'])" "${others[@]}" || true)"$'\n'
-        PINS+="$(grep -hoP "^\s*(-\s+)?image:\s+\K[a-z0-9][a-z0-9./_-]*:${VERSION_TAG}(@sha256:[0-9a-f]{64})?(?=\s|$)" "${others[@]}" || true)"
+        PINS+="$(grep -hoP "[\"']\K${IMAGE_NAME}:${VERSION_TAG}(@sha256:[0-9a-f]{64})?(?=[\"'])" "${others[@]}" || true)"$'\n'
+        PINS+="$(grep -hoP "^\s*(-\s+)?image:\s+\K${IMAGE_NAME}:${VERSION_TAG}(@sha256:[0-9a-f]{64})?(?=\s|$)" "${others[@]}" || true)"
     fi
     PINS="$(sort -u <<< "${PINS}" | sed '/^$/d')"
 }

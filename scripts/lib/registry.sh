@@ -19,7 +19,8 @@ github_get() {
 
 # Not every project marks its release candidates as pre-releases (Maven didn't), so their names are checked as well
 is_prerelease() {
-    [[ "${1,,}" =~ (^|[^a-z0-9])(alpha|beta|rc|cr|snapshot|milestone|preview|pre|ea|nightly|canary|dev|next|unstable|m[0-9]+)[0-9]*([^a-z0-9]|$) ]]
+    [[ "${1,,}" =~ (^|[^a-z0-9])(alpha|beta|rc|cr|snapshot|milestone|preview|pre|ea|nightly|canary|dev|next|unstable|m[0-9]+)[0-9]*([^a-z0-9]|$) ]] \
+        || [[ "${1}" =~ [0-9](a|b|rc)[0-9]+$ ]] # Python's 3.0rc1
 }
 
 stable_only() {

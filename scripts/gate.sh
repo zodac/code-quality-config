@@ -48,7 +48,7 @@ RUN_LABEL="code-quality-gate=${$}-${RANDOM}"
 # ── For the modules ───────────────────────────────────────────────────────────
 
 STEPS=()
-declare -A STEP_TITLES=() STEP_PATHS=()
+declare -A STEP_TITLES=() STEP_PATHS=() STEP_ALSO=()
 
 # Adds a step: its name, what it does, and the git pathspecs of the files it is for. It runs the function step_<name>, with
 # those files as its arguments (`:` and `-` in the name become `_`). Without pathspecs it always runs, with no arguments.
@@ -60,6 +60,13 @@ add_step() {
     STEPS+=("${name}")
     STEP_TITLES["${name}"]="${title}"
     STEP_PATHS["${name}"]="$(printf '%s\n' "${@}")"
+}
+
+# Adds pathspecs of files that a step isn't for, but whose changes can also make it fail: with CHANGED_ONLY it then runs too
+also_runs_for() {
+    local name="${1}"
+    shift
+    STEP_ALSO["${name}"]="$(printf '%s\n' "${@}")"
 }
 
 # Runs a command in a linter's image (a name in scripts/lib/images.sh, or any image), in the project's root, which is read-only.
@@ -97,6 +104,8 @@ declare -A SKIP=() EXCLUDE=() RULES=()
 CHANGED_ONLY=false
 # shellcheck disable=SC2034  # used by gate.d/go.sh
 GO_FLAGS="" # more of Go's flags, such as build tags
+# shellcheck disable=SC2034  # used by gate.d/java.sh
+MAVEN_GOALS=(clean verify -Dall)
 DOCKER_ARGS=()
 
 # A setting for a step that doesn't exist is a mistake, or left over from a step that is gone: either way it does nothing
@@ -148,6 +157,7 @@ declare -A REASONS=() # why a step won't run; not set if it will
 
 decide() {
     local step since=""
+    local -a also=()
     if [[ "${CHANGED_ONLY}" == true && "${SHARED}" != "." ]]; then
         since="$(last_release)"
         # A change of the rules, of a linter's version or of the settings can affect any file
@@ -169,6 +179,10 @@ decide() {
         elif [[ -v "SKIP[${step}]" || -v "SKIP[${step%%:*}]" ]]; then
             REASONS["${step}"]="skipped by gate.conf: ${SKIP[${step}]:-${SKIP[${step%%:*}]:-}}"
         elif [[ -n "${since}" && "${#PATHS[@]}" -gt 0 ]] && ! has_changed "${since}" "${PATHS[@]}"; then
+            if [[ -n "${STEP_ALSO[${step}]:-}" ]]; then
+                mapfile -t also <<< "${STEP_ALSO[${step}]}"
+                ! has_changed "${since}" "${also[@]}" || continue
+            fi
             REASONS["${step}"]="nothing changed since ${since}"
         fi
     done

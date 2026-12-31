@@ -50,13 +50,14 @@ Rules files that the project has of its own (Checkstyle suppressions, for exampl
 
 `gate.conf` is Bash. A name that isn't a step is an error, so a setting can't be left behind unnoticed.
 
-| Setting                  | What it does                                                                              |
-|--------------------------|-------------------------------------------------------------------------------------------|
-| `SKIP[step]="why"`       | Doesn't run the step, and says so on every run. Naming the step still runs it             |
-| `EXCLUDE[step]="path/*"` | Leaves files out: git pathspecs separated by spaces. `EXCLUDE[all]` is for every step     |
-| `RULES[step]="file"`     | Uses the project's rules instead of the shared ones                                       |
-| `CHANGED_ONLY=true`      | Runs only the steps whose files changed since the last `X.Y.Z` tag. `--all` runs them all |
-| `GO_FLAGS="-tags=x"`     | More of Go's flags, for the Go steps                                                      |
+| Setting                  | What it does                                                                                      |
+|--------------------------|---------------------------------------------------------------------------------------------------|
+| `SKIP[step]="why"`       | Doesn't run the step, and says so on every run. Naming the step still runs it                     |
+| `EXCLUDE[step]="path/*"` | Leaves files out: git pathspecs separated by spaces. `EXCLUDE[all]` is for every step             |
+| `RULES[step]="file"`     | Uses the project's rules instead of the shared ones                                               |
+| `CHANGED_ONLY=true`      | Runs only the steps whose files changed since the last `X.Y.Z` tag. `--all` runs them all         |
+| `MAVEN_GOALS=(goals)`    | What the `java` step runs. Default: `clean verify -Dall`, for the linters and tests of parent-pom |
+| `GO_FLAGS="-tags=x"`     | More of Go's flags, for the Go steps                                                              |
 
 A change of the submodule, the overrides or the wrapper runs every step, even with `CHANGED_ONLY`.
 
@@ -84,6 +85,7 @@ step_sql() {
 
 - `add_step <name> <title> [pathspec...]` adds a step that runs `step_<name>`, with the files that match as its arguments. Without
   pathspecs it always runs. In the function's name, `:` and `-` become `_`.
+- `also_runs_for <name> <pathspec...>` names more files whose changes must run the step again, for `CHANGED_ONLY`.
 - `add_update <name> <title> [pathspec...]` does the same for the updater, with `update_<name>`.
 - Any `docker run` options that a step needs for `run_image` go in a `local -a DOCKER_ARGS`.
 - `project_image golang -trixie` is the version of Go in the project's Dockerfiles, with that suffix. `node` works too.

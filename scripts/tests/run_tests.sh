@@ -228,9 +228,18 @@ test_gate_changed_only() {
     git checkout --quiet -- c.md
     expect_exit 0 "${GATE}" --all
     expect_output "Checking: markdown python shell"
-    # New rules can fail any file
+    # The files of a module aren't what the Go steps are for, but they do run again for them
     rm new.sh
-    git tag 1.0.1
+    touch go.mod main.go
+    commit_all
+    git tag 1.0.2
+    echo '// x' >> main.go
+    expect_exit 0 "${GATE}"
+    expect_output "Checking: go:lint go:vuln"
+    git rm --quiet --force go.mod main.go
+    commit_all
+    # New rules can fail any file
+    git tag 1.0.3
     git -C code-quality-config commit --quiet --allow-empty --message rules
     expect_exit 0 "${GATE}"
     expect_output "Checking: markdown python shell"
@@ -327,7 +336,7 @@ test_update_images() {
     mkdir -p "${OVERRIDES}" ci
     printf 'IMAGE_FILES=("ci/*")\nHOLD[postgres]="needs a migration"\n' > "${OVERRIDES}/update.conf"
     printf 'FROM golang:1.27.4-alpine AS build\nFROM ${BASE_IMAGE}\nFROM build\nFROM eclipse-temurin:27_35-jdk\nFROM distroless/base:nonroot\nFROM nginx:1.30\n' > Dockerfile
-    printf 'GO="golang:1.27.4-trixie"\nDB="postgres:18.1"\nURL="http://localhost:80"\nLONG="golang:1.27.4-trixie-extra"\n' > ci/run.sh
+    printf 'GO="golang:1.27.4-trixie"\nDB="postgres:18.1"\nURL="http://localhost:80"\nPORTS="10001:70"\nLONG="golang:1.27.4-trixie-extra"\n' > ci/run.sh
     printf 'services:\n  proxy:\n    image: nginx:1.30 # the proxy\n' > ci/compose.yml
     # Newer: a pre-release, a version that only exists for one of the suffixes, and a new major
     web_tags library_golang 1.27.4-alpine 1.27.4-trixie 1.27.5-alpine 1.27.5-trixie 1.27.10-alpine 1.28.0-rc1-alpine 2.0.0-alpine 2.0.0-trixie \
@@ -343,6 +352,7 @@ test_update_images() {
     expect_line ci/run.sh 'DB="postgres:18.1"'
     expect_line ci/run.sh 'URL="http://localhost:80"'
     expect_output "held by update.conf: needs a migration"
+    expect_no_output "10001"
     expect_line ../summary "eclipse-temurin: 27_35-jdk → 27.0.1.1_4-jdk"
     expect_line ../notes "eclipse-temurin: new major version 28_1 (now 27.0.1.1_4)"
     # Without the suffix that was left behind, the others move together
@@ -384,6 +394,45 @@ esac'
         '        curl="1.1+deb13u1" \' '        g++="2.1"' '# END DEBIAN PACKAGES' 'RUN x \' '        curl="1.0"' 'FROM debian:12.1-slim' \
         '# BEGIN DEBIAN PACKAGES' 'RUN apt-get install -y \' '        curl="0.5" \' '        gone="1"' '# END DEBIAN PACKAGES')" \
         || fail "the Dockerfile is not as expected"
+}
+
+test_update_java() {
+    make_project
+    fake_web
+    mkdir -p .github/workflows
+    printf '<java-release>27</java-release>\n<maven-release>3.10.2</maven-release>\n' > pom.xml
+    printf '          java-version: "27"\n          maven-version: %s\n' "'3.10.2'" > .github/workflows/test.yml
+    printf 'FROM eclipse-temurin:27.0.1_9-jdk\nFROM maven:3.10.3-eclipse-temurin-27\nFROM maven:3.10.3\n' > Dockerfile
+    echo '{"most_recent_feature_release":28}' > ../web/api_adoptium_net_v3_info_available_releases
+    web_tags library_eclipse-temurin 27.0.1_9-jdk 28_36-jdk 28.0.1_7-jdk 28.0.2_1-jre
+    web_tags library_maven 3.10.3 3.10.3-eclipse-temurin-27
+    # Maven follows its image. Java stays, as Maven has no image for 28 yet
+    expect_exit 0 "${UPDATE}" java
+    expect_output "java: 28 is out, but maven:3.10.3-eclipse-temurin-27 has no image for it yet"
+    expect_line pom.xml "<java-release>27</java-release>"
+    expect_line pom.xml "<maven-release>3.10.3</maven-release>"
+    expect_line .github/workflows/test.yml "          maven-version: '3.10.3'"
+    expect_line Dockerfile "FROM eclipse-temurin:27.0.1_9-jdk"
+    web_tags library_maven 3.10.3 3.10.3-eclipse-temurin-27 3.10.3-eclipse-temurin-28
+    expect_exit 0 "${UPDATE}" java
+    expect_line pom.xml "<java-release>28</java-release>"
+    expect_line .github/workflows/test.yml '          java-version: "28"'
+    expect_line Dockerfile "FROM eclipse-temurin:28.0.1_7-jdk"
+    expect_line Dockerfile "FROM maven:3.10.3-eclipse-temurin-28"
+    expect_line Dockerfile "FROM maven:3.10.3"
+}
+
+test_update_requirements() {
+    make_project
+    fake_web
+    mkdir python
+    printf '# packages\nfoo>=1.9.0\nbar==1.0\nbaz>=2.0\n' > python/requirements.txt
+    echo '{"info":{"version":"1.10.0"}}' > ../web/pypi_org_pypi_foo_json
+    echo '{"info":{"version":"3.0rc1"}}' > ../web/pypi_org_pypi_baz_json
+    expect_exit 0 "${UPDATE}" requirements
+    expect_line python/requirements.txt "foo>=1.10.0"
+    expect_line python/requirements.txt "bar==1.0"
+    expect_line python/requirements.txt "baz>=2.0"
 }
 
 test_update_actions() {
@@ -434,6 +483,13 @@ test_update_submodules_and_restarts() {
     git -C ../sandbox commit --quiet --allow-empty --message two
     git -C ../sandbox tag 1.10.0
     git -C ../sandbox tag 2.0.0-rc1
+    # One that is ahead of its newest release doesn't go back to it
+    git init --quiet ../ahead
+    git -C ../ahead commit --quiet --allow-empty --message one
+    git -C ../ahead tag 1.0.0
+    git -C ../ahead commit --quiet --allow-empty --message two
+    git submodule --quiet add ../ahead ahead 2>/dev/null
+    commit_all
     # The new release of the scripts has a module that this one hasn't
     printf 'add_update fresh "From the new release"\nupdate_fresh() { report fresh 1 2; }\n' > ../shared/scripts/update.d/95-fresh.sh
     git -C ../shared add --all
@@ -442,6 +498,8 @@ test_update_submodules_and_restarts() {
     export UPDATE_SUMMARY_FILE="${PWD}/../summary"
     expect_exit 0 "${UPDATE}"
     expect_output "moved itself"
+    expect_output "ahead: 1.0.0-1-g"
+    expect_no_output "ahead: 1.0.0-1-g$(git -C ../ahead rev-parse --short HEAD) → 1.0.0"
     expect_output "Starting again"
     expect_line ../summary "ai-sandbox: 1.9.0 → 1.10.0"
     expect_line ../summary "code-quality-config: 1.0.0 → 1.0.1"
