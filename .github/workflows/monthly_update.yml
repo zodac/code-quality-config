@@ -4,7 +4,8 @@ name: Monthly Update (shared)
 # the result, and only then pushes it to the branch it runs on (the default one, on a schedule). A failure leaves the branch untouched. How to call it: scripts/README.md.
 #
 # Two jobs, so the versions just moved to never run beside a token that can write: `update` runs them with read-only access and hands its
-# change over as a patch, and `commit`, which holds the write token, runs none of them.
+# change over as a patch, and `commit`, which holds the write token, runs none of them. The token for private submodules can only read, and only
+# the checkout has it.
 #
 # The caller needs the variable GH_INTEGRATION_APP_CLIENT_ID and the secret APP_PRIVATE_KEY, which the organisation has. The App's token may
 # push changes of workflows, and its push starts the project's other workflows; GITHUB_TOKEN can do neither.
@@ -25,6 +26,10 @@ on:
         default: ""
       protected:
         description: "Files that the update may never change, as git pathspecs, one on each line. If it does, nothing is pushed"
+        type: string
+        default: ""
+      private-submodules:
+        description: "Names of the private repositories that are submodules, separated by commas, in the caller's organisation. Hold them in update.conf"
         type: string
         default: ""
       commit-subject:
@@ -53,10 +58,29 @@ jobs:
       changed: ${{ steps.patch.outputs.changed }}
       base: ${{ steps.patch.outputs.base }}
     steps:
+      # GITHUB_TOKEN can read no private repository but the caller's own
+      - name: Name the repositories to check out
+        id: repositories
+        if: inputs.private-submodules != ''
+        env:
+          SUBMODULES: ${{ inputs.private-submodules }}
+        run: echo "names=${GITHUB_REPOSITORY#*/},${SUBMODULES}" >> "${GITHUB_OUTPUT}"
+
+      - name: Generate a read-only GitHub App token
+        id: read-token
+        if: inputs.private-submodules != ''
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ vars.GH_INTEGRATION_APP_CLIENT_ID }}
+          private-key: ${{ secrets.APP_PRIVATE_KEY }}
+          repositories: ${{ steps.repositories.outputs.names }}
+          permission-contents: read
+
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.ref_name }}
+          token: ${{ steps.read-token.outputs.token || github.token }}
           submodules: true
           fetch-depth: 0
           persist-credentials: false

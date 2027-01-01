@@ -91,7 +91,7 @@ replace_text() {
 # ── The project's settings ────────────────────────────────────────────────────
 
 declare -A SKIP=() # updates not to run: SKIP[name]="why"
-declare -A HOLD=() # versions to leave alone, by the name of the image or action: HOLD[postgres]="why"
+declare -A HOLD=() # versions to leave alone, by the name of the image or action, or the path of the submodule: HOLD[postgres]="why"
 PROTECTED=()       # git pathspecs of files that no update may touch
 ACTIONS_APPLY=true # false: only report new versions of GitHub Actions
 # shellcheck disable=SC2034  # used by update.d/60-npm.sh

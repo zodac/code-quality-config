@@ -2,7 +2,8 @@
 # SC2310: a lookup that fails is handled where it is called, by leaving that version alone
 # shellcheck disable=SC2310
 #
-# Git submodules, each to its highest X.Y.Z tag. Always first (see update.sh).
+# Git submodules, each to its highest X.Y.Z tag. Always first (see update.sh). One that is held isn't fetched either, so a private one can be
+# held where there is no access to it.
 
 set -euo pipefail
 shopt -s inherit_errexit
@@ -28,6 +29,10 @@ update_submodules() {
     local paths path current newest tags failed=0
     paths="$(git config --file .gitmodules --get-regexp '\.path$' | cut -d ' ' -f 2-)"
     while IFS= read -r path; do
+        if [[ -v "HOLD[${path}]" ]]; then
+            echo "  ${path}: held by update.conf: ${HOLD[${path}]}"
+            continue
+        fi
         if [[ ! -e "${path}/.git" ]]; then
             warn "${path} is not checked out (git submodule update --init), skipping"
             continue

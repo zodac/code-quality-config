@@ -952,6 +952,12 @@ test_update_submodules_and_restarts() {
     git -C ../ahead tag 1.0.0
     git -C ../ahead commit --quiet --allow-empty --message two
     git submodule --quiet add ../ahead ahead 2>/dev/null
+    # One that is held isn't even fetched, as it may be private
+    git clone --quiet ../ahead ../private
+    git submodule --quiet add ../private private 2>/dev/null
+    rm -rf ../private
+    mkdir -p "${OVERRIDES}"
+    echo 'HOLD[private]="no access"' > "${OVERRIDES}/update.conf"
     commit_all
     # The new release of the scripts has a module that this one hasn't
     printf 'add_update fresh "From the new release"\nupdate_fresh() { report fresh 1 2; }\n' > ../shared/scripts/update.d/95-fresh.sh
@@ -961,6 +967,7 @@ test_update_submodules_and_restarts() {
     export UPDATE_SUMMARY_FILE="${PWD}/../summary"
     expect_exit 0 "${UPDATE}"
     expect_output "moved itself"
+    expect_output "private: held by update.conf: no access"
     expect_output "ahead: 1.0.0-1-g"
     expect_no_output "ahead: 1.0.0-1-g$(git -C ../ahead rev-parse --short HEAD) → 1.0.0"
     expect_output "Starting again"

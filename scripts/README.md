@@ -55,14 +55,19 @@ jobs:
 
 The updater moves that version too, together with the submodule. `with:` changes what it does:
 
-| Input             | What it does                                                                                               |
-|-------------------|------------------------------------------------------------------------------------------------------------|
-| `gate-arguments`  | Arguments of the gate. Default: `--all`                                                                    |
-| `environment`     | Variables for the gate and `prove`: a line of `NAME=value` each                                            |
-| `prove`           | More commands that must succeed, such as `ai-sandbox/sandbox.sh build`                                     |
-| `protected`       | Files that the update may never change, as git pathspecs, one on each line. If one does, nothing is pushed |
-| `commit-subject`  | The first line of the commit's message. Default: `[CI] Updating dependency versions`                       |
-| `timeout-minutes` | For the update and the gate. Default: 45                                                                   |
+| Input                | What it does                                                                                               |
+|----------------------|------------------------------------------------------------------------------------------------------------|
+| `gate-arguments`     | Arguments of the gate. Default: `--all`                                                                    |
+| `environment`        | Variables for the gate and `prove`: a line of `NAME=value` each                                            |
+| `prove`              | More commands that must succeed, such as `ai-sandbox/sandbox.sh build`                                     |
+| `protected`          | Files that the update may never change, as git pathspecs, one on each line. If one does, nothing is pushed |
+| `private-submodules` | Private repositories that are submodules, as names separated by commas (see below)                         |
+| `commit-subject`     | The first line of the commit's message. Default: `[CI] Updating dependency versions`                       |
+| `timeout-minutes`    | For the update and the gate. Default: 45                                                                   |
+
+A project with a private submodule names its repository in `private-submodules`, and the checkout then uses a token of the GitHub App that can
+only read. The App must be installed on that repository, in the same organisation. The updater runs without that token, so hold the submodule in
+`update.conf` as well, by its path: `HOLD[my-data]="private, and has no releases"`.
 
 ## Update the licence every year
 
@@ -157,14 +162,14 @@ If one finding is wrong, or the code is that way on purpose, write `# noqa: <rul
 
 ### Settings of the updater
 
-| Setting               | What it does                                                                                           |
-|-----------------------|--------------------------------------------------------------------------------------------------------|
-| `SKIP[update]="why"`  | Doesn't run the update, and says so                                                                    |
-| `HOLD[name]="why"`    | Leaves one version alone: an image, Action, Maven artifact or npm package, `java`, `playwright`, `ndk` |
-| `IMAGE_FILES=(paths)` | More files that pin images, as `"image:version"` or `image: image:version`. Dockerfiles always count   |
-| `ACTIONS_APPLY=false` | Only reports new versions of GitHub Actions                                                            |
-| `NPM_PINS=true`       | Also moves the npm packages that `package.json` pins to one version, within their major                |
-| `PROTECTED=(paths)`   | Files that are never updated, as git pathspecs. If one changes all the same, the run fails             |
+| Setting               | What it does                                                                                                               |
+|-----------------------|----------------------------------------------------------------------------------------------------------------------------|
+| `SKIP[update]="why"`  | Doesn't run the update, and says so                                                                                        |
+| `HOLD[name]="why"`    | Leaves one version alone: an image, Action, Maven artifact or npm package, a submodule's path, `java`, `playwright`, `ndk` |
+| `IMAGE_FILES=(paths)` | More files that pin images, as `"image:version"` or `image: image:version`. Dockerfiles always count                       |
+| `ACTIONS_APPLY=false` | Only reports new versions of GitHub Actions                                                                                |
+| `NPM_PINS=true`       | Also moves the npm packages that `package.json` pins to one version, within their major                                    |
+| `PROTECTED=(paths)`   | Files that are never updated, as git pathspecs. If one changes all the same, the run fails                                 |
 
 An Android project has more: `ANDROID_APP="app/android"`, the directory of the app, and `ANDROID_BUILD=(tasks)`, the Gradle tasks that
 must pass before a new version stays. Use the ones that CI requires. A new stable NDK is taken if it can strip the app's native libraries
