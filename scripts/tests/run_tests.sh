@@ -885,6 +885,69 @@ test_update_maven_parent() {
     expect_output "parent-pom: new major version 2.0.0 (now 1.2.10)"
 }
 
+test_update_maven_held_and_fixed_versions() {
+    make_project
+    fake_web
+    # Moves every property in both files that it isn't told to leave alone, as Maven does
+    fake docker '
+        excluded=",$(printf "%s\n" "${@}" | sed -n "s/^-DexcludeProperties=//p"),"
+        for name in caffeine.version binaries.version jooq.version module.version; do
+            [[ "${excluded}" == *",${name},"* ]] || sed -i "s|<${name}>1.0<|<${name}>2.0<|" pom.xml module/pom.xml
+        done'
+    mkdir module code-quality-config-overrides
+    cat > pom.xml << 'EOT'
+<project>
+  <artifactId>project</artifactId>
+  <version>1.0.0</version>
+  <java-release>27</java-release>
+  <maven-release>3.10.3</maven-release>
+  <caffeine.version>1.0</caffeine.version>
+  <binaries.version>1.0</binaries.version>
+  <jooq.version>1.0</jooq.version>
+  <dependency>
+    <groupId>io.zonky</groupId>
+    <artifactId>binaries-bom</artifactId>
+    <version>${binaries.version}</version>
+  </dependency>
+  <!-- <dependency><artifactId>gone</artifactId><version>1.0</version></dependency> -->
+</project>
+EOT
+    cat > module/pom.xml << 'EOT'
+<project>
+  <module.version>1.0</module.version>
+  <dependency>
+    <groupId>com.example</groupId>
+    <artifactId>fixed</artifactId>
+    <version>2.17.0</version>
+  </dependency>
+  <dependency>
+    <artifactId>held-and-fixed</artifactId>
+    <version>1.5</version>
+  </dependency>
+  <plugin>
+    <artifactId>fixed-plugin</artifactId>
+    <version>3.1</version>
+  </plugin>
+</project>
+EOT
+    # By the property, and by the artifact
+    printf 'HOLD[caffeine.version]="as a test"\nHOLD[binaries-bom]="the version of the image"\nHOLD[held-and-fixed]="on purpose"\n' \
+        > code-quality-config-overrides/update.conf
+    expect_exit 0 "${UPDATE}" maven
+    expect_line pom.xml "  <caffeine.version>1.0</caffeine.version>"
+    expect_line pom.xml "  <binaries.version>1.0</binaries.version>"
+    expect_line pom.xml "  <jooq.version>2.0</jooq.version>"
+    expect_output "caffeine.version: held by update.conf: as a test"
+    expect_output "binaries.version: held by update.conf: the version of the image"
+    expect_output "jooq.version: 1.0 → 2.0"
+    expect_output "module.version: 1.0 → 2.0"
+    expect_output "fixed: not checked, as module/pom.xml has its version (2.17.0) without a property"
+    expect_output "fixed-plugin: not checked, as module/pom.xml has its version (3.1) without a property"
+    expect_no_output "held-and-fixed: not checked"
+    expect_no_output "gone: not checked"
+    expect_no_output "project: not checked"
+}
+
 test_update_requirements() {
     make_project
     fake_web

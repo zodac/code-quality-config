@@ -33,8 +33,42 @@ update_parent() {
     report "${artifact}" "${old}" "${new}"
 }
 
+# Sets HELD to the properties that stay as they are. HOLD has the name of the property, or of an artifact whose version it is.
+find_held_properties() {
+    local name properties property
+    HELD=()
+    for name in "${!HOLD[@]}"; do
+        properties="$(NAME="${name}" perl -0ne '
+            s/<!--.*?-->//gs;
+            print "$ENV{NAME}\n" if /<\Q$ENV{NAME}\E>[^<]*</;
+            print "$1\n" while m|<artifactId>\s*\Q$ENV{NAME}\E\s*</artifactId>\s*<version>\s*\$\{([^}]+)\}|g;
+        ' "${@}" | sort -u)"
+        while IFS= read -r property; do
+            [[ -n "${property}" && "${property}" != project.* ]] || continue
+            HELD+=("${property}")
+            echo "  ${property}: held by update.conf: ${HOLD[${name}]}"
+        done <<< "${properties}"
+    done
+}
+
+# Maven only moves the versions that are in a property. The others would grow old without anyone being told
+note_fixed_versions() {
+    local pom artifact version fixed
+    for pom in "${@}"; do
+        fixed="$(perl -0ne '
+            s/<!--.*?-->//gs;
+            print "$1 $2\n" while m{<(?:dependency|plugin|extension|path)>\s*(?:<groupId>[^<]*</groupId>\s*)?<artifactId>\s*([^<\s]+)\s*</artifactId>\s*<version>\s*([0-9][^<\s]*)}g;
+        ' "${pom}")"
+        while IFS=' ' read -r artifact version; do
+            [[ -z "${artifact}" || -v "HOLD[${artifact}]" ]] \
+                || note "${artifact}: not checked, as ${pom} has its version (${version}) without a property"
+        done <<< "${fixed}"
+    done
+}
+
 update_maven() {
     local pom="${1}" java maven cache before changes name old new
+    local -a poms=() HELD=() options=()
     update_parent "${pom}" || warn "${pom}: the newest version of its parent was not found"
     java="$(grep -oP '<java-release>\K[0-9]+' "${pom}" | head -n 1 || true)"
     maven="$(grep -oP '<maven-release>\K[0-9.]+' "${pom}" | head -n 1 || true)"
@@ -42,17 +76,24 @@ update_maven() {
         warn "${pom} has no <java-release> and <maven-release>"
         return 1
     fi
-    before="$(<"${pom}")"
+    # Maven goes through the modules as well
+    find_files pom.xml '*/pom.xml'
+    # shellcheck disable=SC2154  # FILES is set by find_files
+    poms=("${FILES[@]}")
+    find_held_properties "${poms[@]}"
+    [[ "${#HELD[@]}" -eq 0 ]] || options=("-DexcludeProperties=$(IFS=,; echo "${HELD[*]}")")
+    before="$(cat "${poms[@]}")"
     cache="$(cache_dir maven)"
     # shellcheck disable=SC2154  # HOST_USER is set by common.sh
     docker run --rm --quiet -u "${HOST_USER}" -e MAVEN_CONFIG=/cache/.m2 -v "${cache}:/cache" \
         -v "${PWD}:/repo" -w /repo "maven:${maven}-eclipse-temurin-${java}" \
         mvn --batch-mode --quiet --no-transfer-progress -Duser.home=/cache -Dmaven.repo.local=/cache/repository \
-        versions:update-properties -DgenerateBackupPoms=false "-Dmaven.version.ignore=${MAVEN_PRERELEASES}"
-    changes="$(diff <(echo "${before}") "${pom}" || true)"
+        versions:update-properties -DgenerateBackupPoms=false "-Dmaven.version.ignore=${MAVEN_PRERELEASES}" "${options[@]}"
+    changes="$(diff <(echo "${before}") <(cat "${poms[@]}") || true)"
     while IFS=' ' read -r name new; do
         [[ -n "${name}" ]] || continue
         old="$(grep -oP "^<\s*<\Q${name}\E>\K[^<]+" <<< "${changes}" | head -n 1 || true)"
         report "${name}" "${old:-?}" "${new}"
     done < <(sed -nE 's/^>\s*<([^>]+)>([^<]+)<.*/\1 \2/p' <<< "${changes}" || true)
+    note_fixed_versions "${poms[@]}"
 }

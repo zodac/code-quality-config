@@ -171,6 +171,9 @@ If one finding is wrong, or the code is that way on purpose, write `# noqa: <rul
 | `NPM_PINS=true`       | Also moves the npm packages that `package.json` pins to one version, within their major                                    |
 | `PROTECTED=(paths)`   | Files that are never updated, as git pathspecs. If one changes all the same, the run fails                                 |
 
+A Maven artifact is held by its name or by the name of the property with its version, which then stays for everything that uses it. A version in a
+`pom.xml` that isn't in a property is never updated, so the updater says which ones there are. Hold those that are meant to be that way.
+
 An Android project has more: `ANDROID_APP="app/android"`, the directory of the app, and `ANDROID_BUILD=(tasks)`, the Gradle tasks that
 must pass before a new version stays. Use the ones that CI requires. A new stable NDK is taken if it can strip the app's native libraries
 and extract their symbols: `HOLD[ndk]="why"` keeps the one you have, and `NDK_PROOF_TASKS=(tasks)` proves it in another way. The update
