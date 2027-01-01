@@ -397,6 +397,34 @@ test_linter_python() {
         '# SPDX-License-Identifier: 0BSD\n"""Nothing."""\n\nimport os\n' "os"
 }
 
+# Production code needs docstrings and types, and a script doesn't
+test_linter_python_scripts() {
+    local file text='# SPDX-License-Identifier: 0BSD\n\n\ndef same(number):\n    return number\n'
+    make_project
+    for file in scripts/a.py .github/scripts/b.py .claude/skills/c/c.py deep/tests/d.py; do
+        mkdir -p "$(dirname "${file}")"
+        printf '%b' "${text}" > "${file}"
+    done
+    expect_exit 0 "${GATE}" --verbose python
+    expect_output "4 files of scripts, with code-quality-config/python/ruff-scripts.toml"
+    # A mistake is one in a script too
+    printf 'import os\n' > scripts/a.py
+    expect_exit 1 "${GATE}" python
+    expect_output "unused-import"
+    printf '%b' "${text}" > scripts/a.py
+    printf '%b' "${text}" > app.py
+    expect_exit 1 "${GATE}" python
+    expect_output "missing-return-annotation-for-public-function"
+    expect_output "undocumented-public-function"
+    # The project's own choice
+    mkdir -p "${OVERRIDES}"
+    echo 'PYTHON_SCRIPTS=("app.py")' > "${OVERRIDES}/gate.conf"
+    expect_exit 0 "${GATE}" python
+    echo 'PYTHON_SCRIPTS=("app.py") PYTHON_PRODUCTION=("scripts/*")' > "${OVERRIDES}/gate.conf"
+    expect_exit 1 "${GATE}" python
+    expect_output "scripts/a.py"
+}
+
 test_linter_markdown() {
     check_linter markdown README.md '# Title\n\nText\n' '# Title\n\n\n\nText\n' MD012
 }

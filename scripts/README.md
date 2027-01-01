@@ -138,8 +138,22 @@ Rules files that the project has of its own (Checkstyle suppressions, for exampl
 | `CHANGED_ONLY=true`      | Runs only the steps whose files changed since the last `X.Y.Z` tag. `--all` runs them all         |
 | `MAVEN_GOALS=(goals)`    | What the `java` step runs. Default: `clean install -Dall`, as parent-pom lints in `install` too   |
 | `GO_FLAGS="-tags=x"`     | More of Go's flags, for the Go steps                                                              |
+| `PYTHON_PRODUCTION=(…)`  | Patterns of the Python files that are production code, although their directory says script       |
+| `PYTHON_SCRIPTS=(…)`     | Patterns of the Python files that are scripts, although their directory doesn't say so            |
 
 A change of the submodule, the overrides (but not their Markdown) or the wrapper runs every step, even with `CHANGED_ONLY`.
+
+### Python: production code and scripts
+
+The `python` step has two sets of rules. [`python/ruff.toml`](../python/ruff.toml) is for production code, and requires docstrings and types.
+[`python/ruff-scripts.toml`](../python/ruff-scripts.toml) is the same, less what a script doesn't need.
+
+A file is a script if it is in a directory `scripts`, `tests`, `.github` or `.claude`, at any depth. Everything else is production code. What the
+project ships or runs for its users is production code, wherever it is: name it in `gate.conf` if its directory says otherwise. A pattern there is
+one of Bash, for the whole path: `PYTHON_PRODUCTION=("docker/*")`. It wins over `PYTHON_SCRIPTS`. `RULES[python]` replaces only the rules for
+production code.
+
+If one finding is wrong, or the code is that way on purpose, write `# noqa: <rule>` on the line, with the reason in a comment.
 
 ### Settings of the updater
 

@@ -84,7 +84,8 @@ Contains the configuration files for various code quality tools for different la
 
 #### [Ruff](https://docs.astral.sh/ruff/rules/)
 
-- [ruff.toml](./python/ruff.toml)
+- [ruff.toml](./python/ruff.toml), for production code
+- [ruff-scripts.toml](./python/ruff-scripts.toml), for scripts
 
 ### Shellscript
 

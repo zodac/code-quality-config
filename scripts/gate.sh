@@ -126,6 +126,9 @@ declare -A SKIP=() EXCLUDE=() RULES=()
 CHANGED_ONLY=false
 # shellcheck disable=SC2034  # used by gate.d/go.sh
 GO_FLAGS="" # more of Go's flags, such as build tags
+# Patterns of the Python files that are production code or scripts, where the directory doesn't tell
+# shellcheck disable=SC2034  # used by gate.d/python.sh
+PYTHON_PRODUCTION=() PYTHON_SCRIPTS=()
 # shellcheck disable=SC2034  # used by gate.d/java.sh
 MAVEN_GOALS=(clean install -Dall) # not verify: parent-pom runs PMD, SpotBugs, Javadoc and the mutation tests in the install phase
 DOCKER_ARGS=()

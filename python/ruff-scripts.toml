@@ -1,0 +1,53 @@
+# The rules for scripts: those of ruff.toml, less what only production code needs. scripts/README.md, "Python: production code and scripts",
+# says which files these are for.
+extend = "ruff.toml"
+
+[lint]
+extend-ignore = [
+    # Types. Nothing else uses a script's functions
+    "ANN",     # Missing type annotations                              https://docs.astral.sh/ruff/rules/#flake8-annotations-ann
+
+    # Docstrings aren't required. One that is there must still be laid out like the others
+    "D100",    # Missing docstring in public module                    https://docs.astral.sh/ruff/rules/undocumented-public-module/
+    "D101",    # Missing docstring in public class                     https://docs.astral.sh/ruff/rules/undocumented-public-class/
+    "D102",    # Missing docstring in public method                    https://docs.astral.sh/ruff/rules/undocumented-public-method/
+    "D103",    # Missing docstring in public function                  https://docs.astral.sh/ruff/rules/undocumented-public-function/
+    "D107",    # Missing docstring in '__init__'                       https://docs.astral.sh/ruff/rules/undocumented-public-init/
+    "D401",    # Docstring isn't in the imperative mood                https://docs.astral.sh/ruff/rules/non-imperative-mood/
+    "DOC",     # Returns, yields and exceptions in docstrings          https://docs.astral.sh/ruff/rules/#pydoclint-doc
+
+    # What scripts are for: printing, and running other programs
+    "S404",    # 'subprocess' is imported                              https://docs.astral.sh/ruff/rules/suspicious-subprocess-import/
+    "S603",    # 'subprocess' call without a shell                     https://docs.astral.sh/ruff/rules/subprocess-without-shell-equals-true/
+    "S606",    # Process started without a shell                       https://docs.astral.sh/ruff/rules/start-process-with-no-shell/
+    "S607",    # Program without its full path                         https://docs.astral.sh/ruff/rules/start-process-with-partial-path/
+    "T201",    # Using 'print'                                         https://docs.astral.sh/ruff/rules/print/
+
+    # XML here is the project's own, not a stranger's
+    "S314",    # 'xml' parsing untrusted data                          https://docs.astral.sh/ruff/rules/suspicious-xml-element-tree-usage/
+    "S405",    # 'xml.etree' is imported                               https://docs.astral.sh/ruff/rules/suspicious-xml-etree-import/
+
+    # Size and structure. The limit on complexity (C901) stays
+    "FBT001",  # Boolean positional parameter                          https://docs.astral.sh/ruff/rules/boolean-type-hint-positional-argument/
+    "FBT002",  # Boolean default of a positional parameter             https://docs.astral.sh/ruff/rules/boolean-default-value-positional-argument/
+    "INP001",  # Implicit namespace                                    https://docs.astral.sh/ruff/rules/implicit-namespace-package/
+    "PLR0904", # Too many public methods                               https://docs.astral.sh/ruff/rules/too-many-public-methods/
+    "PLR0912", # Too many branches                                     https://docs.astral.sh/ruff/rules/too-many-branches/
+    "PLR0913", # Too many arguments                                    https://docs.astral.sh/ruff/rules/too-many-arguments/
+    "PLR0914", # Too many local variables                              https://docs.astral.sh/ruff/rules/too-many-locals/
+    "PLR0915", # Too many statements                                   https://docs.astral.sh/ruff/rules/too-many-statements/
+    "PLR0917", # Too many positional arguments                         https://docs.astral.sh/ruff/rules/too-many-positional-arguments/
+    "PLR2004", # A number without a name in a comparison               https://docs.astral.sh/ruff/rules/magic-value-comparison/
+    "PLW0717", # Too many statements in a 'try'                        https://docs.astral.sh/ruff/rules/too-many-statements-in-try-clause/
+
+    # Style that gains a script little
+    "CPY001",  # Missing copyright notice                              https://docs.astral.sh/ruff/rules/missing-copyright-notice/
+    "EM101",   # Text in an exception                                  https://docs.astral.sh/ruff/rules/raw-string-in-exception/
+    "EM102",   # f-string in an exception                              https://docs.astral.sh/ruff/rules/f-string-in-exception/
+    "FURB118", # A lambda that 'operator' has                          https://docs.astral.sh/ruff/rules/reimplemented-operator/
+    "N818",    # Exception without the suffix 'Error'                  https://docs.astral.sh/ruff/rules/error-suffix-on-exception-name/
+    "PLR6201", # A set for a membership test                           https://docs.astral.sh/ruff/rules/literal-membership/
+    "PT009",   # unittest's assertions, in a unittest test             https://docs.astral.sh/ruff/rules/pytest-unittest-assertion/
+    "PT027",   # unittest's assertRaises, in a unittest test           https://docs.astral.sh/ruff/rules/pytest-unittest-raises-assertion/
+    "TRY003",  # A long message in an exception                        https://docs.astral.sh/ruff/rules/raise-vanilla-args/
+]
