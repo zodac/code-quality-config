@@ -47,6 +47,7 @@ target-version = "py313"
 preview = true
 select = ["ALL"]
 ignore = [
+    "CPY001",  # Missing copyright notice: a project's LICENSE has it  https://docs.astral.sh/ruff/rules/missing-copyright-notice/
     "D203",    # Blank line before class (incompatible with D211)      https://docs.astral.sh/ruff/rules/incorrect-blank-line-before-class/
     "D204",    # Blank line required after class docstring             https://docs.astral.sh/ruff/rules/incorrect-blank-line-after-class/
     "D213",    # Docstrings on second line (incompatible with D212)    https://docs.astral.sh/ruff/rules/multi-line-summary-second-line/
@@ -64,6 +65,10 @@ unfixable = []
 
 # Allow unused variables when underscore-prefixed.
 dummy-variable-rgx = "^(_+|(_+[a-zA-Z0-9_]*[a-zA-Z0-9]+?))$"
+
+[lint.pydoclint]
+# A docstring of one line says what the function returns by itself ("Return the name."), without a 'Returns' section.
+ignore-one-line-docstrings = true
 
 [lint.mccabe]
 # Flag errors (`C901`) whenever the complexity level exceeds 5.
