@@ -5,34 +5,6 @@
 #
 # Gradle, its plugins and the version catalog. Part of update.d/70-android.sh.
 
-# ── Gradle change tracking ────────────────────────────────────────────────────
-# Every Gradle-side bump (wrapper, settings plugin, catalog entry) is recorded, so that when the build
-# fails with all of them applied, verify_build can take them back one at a time to find the one
-# responsible - and then walk that one down through its intermediate minor releases.
-
-# -g, as a function reads this file
-declare -ga GRADLE_CHANGES=()        # "kind|key|old|new", kind = wrapper | plugin | catalog
-declare -gA GRADLE_CHANGE_STEPS=()   # "kind|key" -> fallback versions between old and new, newest first
-
-# Keeps the highest version of each major.minor line from a version list (any order); newest first.
-latest_per_minor() {
-    sort -V | awk -F. '{ k = $1 "." $2; if (!(k in last)) order[++n] = k; last[k] = $0 }
-                       END { for (i = n; i >= 1; i--) print last[order[i]] }'
-}
-
-# ${1}=kind ${2}=key ${3}=old ${4}=new, stdin = every candidate version seen for it.
-record_gradle_change() {
-    local kind="${1}" key="${2}" old="${3}" new="${4}" version steps=""
-    while IFS= read -r version; do
-        [[ -n "${version}" ]] || continue
-        if is_newer "${version}" "${old}" && is_newer "${new}" "${version}"; then
-            steps+="${version}"$'\n'
-        fi
-    done
-    GRADLE_CHANGES+=("${kind}|${key}|${old}|${new}")
-    GRADLE_CHANGE_STEPS["${kind}|${key}"]=$(latest_per_minor <<< "${steps}" | grep . || true)
-}
-
 set_wrapper_version() {
     local version="${1}" dist_type sha256
     dist_type=$(grep -oP '^distributionUrl=.*gradle-[0-9.]+-\K(bin|all)(?=\.zip)' "${GRADLE_WRAPPER_PROPERTIES}") || return 1
@@ -58,25 +30,15 @@ set_catalog_version() {
     CATALOG_VERSION["${ref}"]="${version}"
 }
 
-set_gradle_version() {
-    local kind="${1}" key="${2}" version="${3}"
-    case "${kind}" in
-        wrapper) set_wrapper_version "${version}" ;;
-        plugin)  set_settings_plugin_version "${key}" "${version}" ;;
-        catalog) set_catalog_version "${key}" "${version}" && sync_catalog_followers ;;
-        *) return 1 ;;
-    esac
-}
-
 # ── 6. Gradle wrapper ─────────────────────────────────────────────────────────
 # Rewrites distributionUrl (and distributionSha256Sum, if one is pinned) to the newest final Gradle
-# release, majors included - a Gradle major can remove APIs AGP/KGP or this build script still use,
-# and verify_build then steps it back down to the newest Gradle that builds. Only the properties file
+# release, majors included. If AGP doesn't support a new major yet, HOLD[gradle] in update.conf keeps the old one. Only the properties file
 # is touched: gradle-wrapper.jar is compatible across versions and is refreshed by `./gradlew wrapper`
 # whenever someone chooses to.
 
 update_gradle_wrapper() {
     echo "  ── Fetching latest Gradle version"
+    ! is_held gradle || return 0
 
     local current
     current=$(grep -oP '^distributionUrl=.*gradle-\K[0-9.]+(?=-(bin|all)\.zip)' "${GRADLE_WRAPPER_PROPERTIES}" || true)
@@ -100,19 +62,17 @@ update_gradle_wrapper() {
         return 0
     fi
 
-    echo "    gradle: ${current} → ${latest}"
     if ! set_wrapper_version "${latest}"; then
         warn "Skipping the Gradle update"
         return 0
     fi
-    # A here-string, not a pipe: a pipe would run record_gradle_change in a subshell and lose the record.
-    record_gradle_change wrapper gradle "${current}" "${latest}" <<< "${all_versions}"
+    report gradle "${current}" "${latest}"
 }
 
 # ── 7. settings.gradle.kts plugins ────────────────────────────────────────────
 # Plugins pinned directly in settings.gradle.kts (`id("…") version "…"`, e.g. the foojay toolchain
 # resolver) rather than through the version catalog. Resolved from each plugin's marker artifact,
-# majors included (proven by the build, like everything Gradle-side).
+# majors included.
 
 update_settings_plugins() {
     echo "  ── Updating plugin versions in ${SETTINGS_GRADLE}"
@@ -137,20 +97,17 @@ update_settings_plugins() {
         if ! is_newer "${latest}" "${current}"; then
             continue
         fi
-        echo "    ${id}: ${current} → ${latest}"
+        ! is_held "${id}" || continue
         set_settings_plugin_version "${id}" "${latest}"
-        record_gradle_change plugin "${id}" "${current}" "${latest}" <<< "${versions}"
+        report "${id}" "${current}" "${latest}"
     done
 }
 
 # ── 8. Gradle version catalog ─────────────────────────────────────────────────
-# Every [versions] entry is bumped to the highest final release (majors included) that fits the
-# project: every library sharing the entry, and for a BOM every versionless library the
-#     app takes from it, must accept this project's compileSdk and AGP (android_compatible), and a BOM
-#     must still manage every one of those versionless libraries (a BOM that drops one - as newer ones
-#     may drop material-icons-extended - would leave it with no version at all).
-# Candidates are tried newest-first, so the first one that passes is the highest that fits; each one
-# rejected along the way is printed with its reason. Whether it then BUILDS is verify_build's call.
+# Every [versions] entry is bumped to the highest final release (majors included) that says it can be used here: an AndroidX library
+# declares the compileSdk and AGP that it needs (android_compatible), and both are at their newest stable version by now. So one that
+# needs more can't be used by anyone yet, and is reported. Whether the chosen version builds is for CI to find out: it is never taken back.
+# One that CI fails on is either fixed in the project, or held with the comment below.
 #
 # The catalog is parsed as it is written here: one-line inline tables with group/name (or module) and
 # version.ref for libraries, id and version.ref for plugins. A library with an inline `version = "…"`
@@ -170,8 +127,7 @@ update_settings_plugins() {
 #       own version. For a JetBrains Multiplatform artifact that wraps an androidx one (Compose UI and
 #       the Compose BOM must agree on androidx Compose UI).
 # A followed entry moves only with its leader: a leader candidate that leaves a follower with no version
-# is rejected like any other that does not fit; followers are set once the leaders are, and again
-# whenever verify_build takes a leader back or steps it down; and check_android fails the run if
+# can't be used yet either; followers are set once the leaders are; and check_android fails the run if
 # one has drifted from its leader anyway (a hand edit, say).
 
 declare -ga CATALOG_REFS=()
@@ -183,7 +139,6 @@ declare -gA CATALOG_RULE=()        # ref -> "hold", "follows" or "matches" (its 
 declare -gA CATALOG_LEADER=()      # ref -> the ref it follows or matches
 declare -gA CATALOG_RULE_FROM=()   # ref -> the rule's first group:name
 declare -gA CATALOG_RULE_TO=()     # ref -> the rule's second group:name
-declare -gA CATALOG_INITIAL=()     # ref -> its version before this run, for the summary of followed entries
 CATALOG_PARSED=false
 
 parse_version_catalog() {
@@ -216,7 +171,6 @@ parse_version_catalog() {
                 if [[ "${line}" =~ ^[[:space:]]*([A-Za-z0-9_.-]+)[[:space:]]*=[[:space:]]*\"([^\"]+)\" ]]; then
                     CATALOG_REFS+=("${BASH_REMATCH[1]}")
                     CATALOG_VERSION["${BASH_REMATCH[1]}"]="${BASH_REMATCH[2]}"
-                    CATALOG_INITIAL["${BASH_REMATCH[1]}"]="${BASH_REMATCH[2]}"
                     [[ -n "${rule}" ]] && parse_catalog_rule "${BASH_REMATCH[1]}" "${rule}"
                 fi
                 rule=""
@@ -379,7 +333,7 @@ sync_catalog_followers() {
         if [[ -z "${want}" ]]; then
             warn "${ref}: no version found to go with ${CATALOG_LEADER[${ref}]} ${CATALOG_VERSION[${CATALOG_LEADER[${ref}]}]:-}, left at ${CATALOG_VERSION[${ref}]}"
         elif [[ "${want}" != "${CATALOG_VERSION[${ref}]}" ]]; then
-            echo "    ${ref}: ${CATALOG_VERSION[${ref}]} → ${want} (${CATALOG_RULE[${ref}]} ${CATALOG_LEADER[${ref}]})"
+            report "${ref}" "${CATALOG_VERSION[${ref}]}" "${want}"
             set_catalog_version "${ref}" "${want}"
         fi
     done
@@ -415,7 +369,7 @@ catalog_candidate_fits() {
     local ref="${1}" candidate="${2}"
     local coord group name reason
 
-    # Plugins carry no aar-metadata; AGP/Kotlin/KSP compatibility is left to the final build.
+    # Plugins carry no aar-metadata; AGP/Kotlin/KSP compatibility is left to the build in CI.
     [[ "${CATALOG_IS_PLUGIN[${ref}]:-}" == "true" ]] && return 0
 
     for coord in ${CATALOG_COORDS[${ref}]}; do
@@ -435,10 +389,8 @@ catalog_candidate_fits() {
                 m_name="${managed#*:}"
                 [[ -n "$(bom_managed_version "${group}" "${name}" "${CATALOG_VERSION[${ref}]}" "${m_group}" "${m_name}")" ]] || continue
                 m_version=$(bom_managed_version "${group}" "${name}" "${candidate}" "${m_group}" "${m_name}")
-                if [[ -z "${m_version}" ]]; then
-                    echo "${group}:${name}:${candidate} no longer manages ${managed}"
-                    return 1
-                fi
+                # A library that the BOM no longer has is for the project to solve: the build fails without a version for it
+                [[ -n "${m_version}" ]] || continue
                 if ! reason=$(android_compatible "${m_group}" "${m_name}" "${m_version}"); then
                     echo "${reason} (via ${name} ${candidate})"
                     return 1
@@ -459,8 +411,7 @@ update_version_catalog() {
 
     PROJECT_COMPILE_SDK=$(read_compile_sdk)
     if [[ -z "${PROJECT_COMPILE_SDK}" ]]; then
-        # Without it no library candidate can be vetted, and an unvetted AndroidX bump is exactly the
-        # thing that breaks the build - so skip the catalog rather than guess.
+        # Without it, which versions declare that they need a newer one can't be told
         warn "Could not read compileSdk from ${ANDROID_SDK_PROPERTIES}, skipping the version catalog"
         return 0
     fi
@@ -491,10 +442,8 @@ update_version_catalog() {
             continue
         fi
 
-        local candidate_versions="${all_versions}"
-
-        local candidate chosen="" reason newest_first
-        newest_first=$(sort -V -r <<< "${candidate_versions}")
+        local candidate chosen="" reason newest_first skipped=""
+        newest_first=$(sort -V -r <<< "${all_versions}")
         while IFS= read -r candidate; do
             [[ -n "${candidate}" ]] || continue
             is_newer "${candidate}" "${current}" || break
@@ -502,45 +451,18 @@ update_version_catalog() {
                 chosen="${candidate}"
                 break
             fi
-            echo "    ${ref} ${candidate} skipped: ${reason}"
+            # The newest one is enough to know of
+            [[ -n "${skipped}" ]] || skipped="${ref}: ${candidate} can't be used yet: ${reason}"
         done <<< "${newest_first}"
+        [[ -z "${skipped}" ]] || note "${skipped}"
 
         if [[ -z "${chosen}" ]]; then
             continue
         fi
 
-        echo "    ${ref}: ${current} → ${chosen}"
         set_catalog_version "${ref}" "${chosen}"
-        record_gradle_change catalog "${ref}" "${current}" "${chosen}" <<< "${candidate_versions}"
+        report "${ref}" "${current}" "${chosen}"
     done
 
-    # Not recorded as Gradle changes of their own: verify_build takes back and steps down leaders only,
-    # and every follower moves with its leader (set_gradle_version).
     sync_catalog_followers
-}
-
-# The version a Gradle-side change (see record_gradle_change) currently stands at.
-current_gradle_version() {
-    local kind="${1}" key="${2}"
-    case "${kind}" in
-        wrapper) grep -oP '^distributionUrl=.*gradle-\K[0-9.]+(?=-(bin|all)\.zip)' "${GRADLE_WRAPPER_PROPERTIES}" || true ;;
-        plugin)  grep -oP "id\\(\"${key//./\\.}\"\\)\\s+version\\s+\"\\K[^\"]+" "${SETTINGS_GRADLE}" || true ;;
-        catalog) echo "${CATALOG_VERSION[${key}]:-}" ;;
-        *) ;;
-    esac
-}
-
-# Reports the versions that the build left in place
-report_gradle_changes() {
-    local change kind key old now
-    for change in "${GRADLE_CHANGES[@]}"; do
-        IFS='|' read -r kind key old _ <<< "${change}"
-        now=$(current_gradle_version "${kind}" "${key}")
-        [[ -z "${now}" || "${now}" == "${old}" ]] || report "${key}" "${old}" "${now}"
-    done
-    # Followed entries move with their leaders, so they are not in GRADLE_CHANGES
-    for key in "${CATALOG_REFS[@]}"; do
-        case "${CATALOG_RULE[${key}]:-}" in follows|matches) ;; *) continue ;; esac
-        [[ "${CATALOG_VERSION[${key}]}" == "${CATALOG_INITIAL[${key}]}" ]] || report "${key}" "${CATALOG_INITIAL[${key}]}" "${CATALOG_VERSION[${key}]}"
-    done
 }

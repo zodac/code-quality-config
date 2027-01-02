@@ -3,8 +3,8 @@
 # SC2034, SC2154: this file shares its variables with scripts/android, and with update.sh.
 # SC2310, SC2312: a lookup that finds nothing is an empty version, which each caller handles.
 #
-# Android projects: compileSdk, the NDK, Gradle, its plugins, the version catalog, the JDK, and the sandbox's Android tools. Whatever the
-# build depends on is proven by building the project, and taken back if it breaks that. So this can take from minutes to hours.
+# Android projects: compileSdk, the NDK, Gradle, its plugins, the version catalog, the JDK, and the sandbox's Android tools. Each moves to
+# its newest stable version, and nothing is built here: like every other update, CI finds out whether the project works with it.
 #
 # It is for projects with this layout:
 #   gradle/android-sdk.properties      compileSdk, compileSdkMinor, buildToolsVersion and ndkVersion, read by the build and by CI
@@ -16,17 +16,14 @@
 #
 # targetSdk, minSdk and buildToolsVersion never move: they change what the app does, or follow AGP.
 #
-# In update.conf: ANDROID_APP (the app's directory), ANDROID_BUILD (the Gradle tasks that prove a version), HOLD[ndk]="why" (to keep the
-# NDK) and NDK_PROOF_TASKS (the tasks that prove a new one, instead of those that are found).
-# UPDATE_SKIP_BUILD=true in the environment builds nothing: then a new compileSdk, NDK or JDK is not used, as nothing proves it.
+# In update.conf: ANDROID_APP (the app's directory), and HOLD[name]="why" for compileSdk, ndk, gradle, java or a plugin in settings.gradle.kts.
+# An entry of the version catalog is held by a comment above it: see android/gradle.sh.
 #
-# The build needs a JDK to start Gradle with, the Android SDK, and unzip.
+# A new JDK needs one to start Gradle with. A new compileSdk or NDK is installed in the Android SDK, if there is one. And it needs unzip.
 set -euo pipefail
 shopt -s inherit_errexit
 
 ANDROID_APP="app/android"
-ANDROID_BUILD=(assembleDebug testDebugUnitTest lintDebug lintRelease)
-NDK_PROOF_TASKS=() # found by find_ndk_proof_tasks
 
 ANDROID_SDK_PROPERTIES="gradle/android-sdk.properties"
 GRADLE_DAEMON_JVM_PROPERTIES="gradle/gradle-daemon-jvm.properties"
@@ -42,7 +39,7 @@ MAVEN_CENTRAL="https://repo1.maven.org/maven2"
 GRADLE_PLUGIN_PORTAL="https://plugins.gradle.org/m2"
 ANDROID_SDK_REPOSITORY="https://dl.google.com/android/repository"
 
-for android_part in maven sdk gradle proof; do
+for android_part in maven sdk gradle jdk; do
     # shellcheck source=/dev/null  # each is linted as a file of its own
     source "${SHARED_DIR}/scripts/android/${android_part}.sh"
 done
@@ -54,37 +51,33 @@ add_update android-tools "The Android command line tools in the Dockerfiles" '*D
 
 # Not when this file is read, as TEMP_DIR and update.conf come later
 set_android_paths() {
-    ANDROID_DIR="${TEMP_DIR}/android" # downloads, which are kept until the end of the run, and the build's log
+    ANDROID_DIR="${TEMP_DIR}/android" # downloads, which are kept until the end of the run
     mkdir -p "${ANDROID_DIR}"
-    BUILD_LOG="${ANDROID_DIR}/gradle-build.log"
-    NDK_SYMBOLS_DIR="${ANDROID_APP}/build/intermediates/native_symbol_tables"
-    # Everything that the build depends on: it is only built again if one of these changed
-    GRADLE_INPUTS=("${VERSION_CATALOG}" "${GRADLE_WRAPPER_PROPERTIES}" "${SETTINGS_GRADLE}" "${ANDROID_APP}/build.gradle.kts"
-        "${GRADLE_DAEMON_JVM_PROPERTIES}" "${ANDROID_SDK_PROPERTIES}")
+}
+
+# Whether update.conf holds a version, which it then says
+is_held() {
+    [[ -v "HOLD[${1}]" ]] || return 1
+    echo "  ${1}: held by update.conf: ${HOLD[${1}]}"
 }
 
 update_android() {
-    local before part file failed=0
+    local part file failed=0
     set_android_paths
-    for file in "${GRADLE_INPUTS[@]}" "${ANDROID_SANDBOX}"; do
+    for file in "${ANDROID_SDK_PROPERTIES}" "${GRADLE_DAEMON_JVM_PROPERTIES}" "${GRADLE_WRAPPER_PROPERTIES}" "${VERSION_CATALOG}" \
+        "${SETTINGS_GRADLE}" "${ANDROID_APP}/build.gradle.kts" "${ANDROID_SANDBOX}"; do
         if [[ ! -f "${file}" ]]; then
             warn "${file} not found: see the layout in code-quality-config/scripts/update.d/70-android.sh"
             return 1
         fi
     done
-    before=$(gradle_inputs_hash)
-    # compileSdk first, on the project as committed: a failure is then its own, and the libraries are chosen for the new value
-    for part in update_compile_sdk sync_emulator_api update_ndk update_gradle_wrapper update_settings_plugins update_version_catalog; do
+    # compileSdk first, as the libraries are chosen for it. The JDK before anything that could stop Gradle from starting
+    for part in update_compile_sdk sync_emulator_api update_ndk update_jdk update_gradle_wrapper update_settings_plugins update_version_catalog; do
         "${part}" || {
             warn "${part} failed, continuing"
             failed=1
         }
     done
-    verify_build "${before}"
-    try_jdk_major_upgrade
-    report_gradle_changes
-    # For check_android: this is a failure of the whole run, not of this update
-    [[ "${BUILD_FAILED}" -eq 0 ]] || touch "${ANDROID_DIR}/build-failed"
     return "${failed}"
 }
 
@@ -121,11 +114,6 @@ check_android() (
     echo "🔍 The Android versions that must agree"
     set_android_paths
     SYNC_FAILED=0
-    if [[ -f "${ANDROID_DIR}/build-failed" ]]; then
-        warn "The Gradle build fails, see the output of the android update"
-        SYNC_FAILED=1
-    fi
-
     local entries=() v workflow
 
     # ── JDK major ──

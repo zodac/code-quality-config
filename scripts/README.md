@@ -112,6 +112,8 @@ In [`android/ci`](./android/ci), for a GitHub runner, from the project's root. E
 
 - `sdk_packages.sh` prints the SDK packages that `gradle/android-sdk.properties` asks for, so that no workflow pins them.
 - `emulator.sh` starts and stops a headless emulator, of the version that the sandbox has (`EMULATOR_API` in its Dockerfile).
+- `check_ndk.sh` checks that the NDK can process the app's native libraries, as Gradle only warns when it can't. Run it after the build in the
+  workflow that updates the versions, and before a release.
 - `watch_checks.sh` stops a long job once another job of the run has failed.
 - `install_imagemagick.sh` installs the ImageMagick that the sandbox's `android` layer has.
 
@@ -165,7 +167,7 @@ If one finding is wrong, or the code is that way on purpose, write `# noqa: <rul
 | Setting               | What it does                                                                                                               |
 |-----------------------|----------------------------------------------------------------------------------------------------------------------------|
 | `SKIP[update]="why"`  | Doesn't run the update, and says so                                                                                        |
-| `HOLD[name]="why"`    | Leaves one version alone: an image, Action, Maven artifact or npm package, a submodule's path, `java`, `playwright`, `ndk` |
+| `HOLD[name]="why"`    | Leaves one version alone: an image, Action, Maven artifact or npm package, a submodule's path, `java`, `playwright`        |
 | `IMAGE_FILES=(paths)` | More files that pin images, as `"image:version"` or `image: image:version`. Dockerfiles always count                       |
 | `ACTIONS_APPLY=false` | Only reports new versions of GitHub Actions                                                                                |
 | `NPM_PINS=true`       | Also moves the npm packages that `package.json` pins to one version, within their major                                    |
@@ -174,19 +176,19 @@ If one finding is wrong, or the code is that way on purpose, write `# noqa: <rul
 A Maven artifact is held by its name or by the name of the property with its version, which then stays for everything that uses it. A version in a
 `pom.xml` that isn't in a property is never updated, so the updater says which ones there are. Hold those that are meant to be that way.
 
-An Android project has more: `ANDROID_APP="app/android"`, the directory of the app, and `ANDROID_BUILD=(tasks)`, the Gradle tasks that
-must pass before a new version stays. Use the ones that CI requires. A new stable NDK is taken if it can strip the app's native libraries
-and extract their symbols: `HOLD[ndk]="why"` keeps the one you have, and `NDK_PROOF_TASKS=(tasks)` proves it in another way. The update
-needs the project to be laid out as described in [`update.d/70-android.sh`](./update.d/70-android.sh), and in the version catalog it follows
-these comments, on the line above a version:
+An update never builds the project, and never takes a version back because something fails with it. The job fails instead, and nothing is pushed
+until the project works with the new version, or holds the old one.
+
+An Android project has more: `ANDROID_APP="app/android"` is the directory of the app, and `HOLD` also takes `compileSdk`, `ndk`, `gradle` and the
+name of a plugin in `settings.gradle.kts`. A library that declares that it needs a newer compileSdk or Android Gradle plugin than there is waits
+for it, and is reported. The update needs the project to be laid out as described in [`update.d/70-android.sh`](./update.d/70-android.sh), and in
+the version catalog it follows these comments, on the line above a version:
 
 | Comment                                                  | What it does                                                                       |
 |----------------------------------------------------------|------------------------------------------------------------------------------------|
 | `# @update hold`                                         | Leaves the version alone                                                           |
 | `# @update follows <version>: <artifact> -> <artifact>`  | Uses the version of the second artifact that the first one depends on              |
 | `# @update matches <version>: <artifact> -> <artifact>`  | Uses the newest version of the first that depends on the second as `<version>` has |
-
-With `UPDATE_SKIP_BUILD=true` in the environment it builds nothing, and so leaves out what only a build can prove.
 
 ### Add a step or an update
 

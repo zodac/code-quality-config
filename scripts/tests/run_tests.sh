@@ -664,56 +664,111 @@ test_update_sandbox_layers() {
     expect_exit 0 "${UPDATE}" imagemagick
 }
 
-# A new NDK: taken by default, proven by the tasks of whatever variants the app has, unless the project holds it
-test_update_ndk() {
-    local version
+# Everything moves to its newest version, and nothing is built: the gradlew here fails for all but the move of the JDK
+test_update_android() {
+    local version metadata
     make_project
     fake_web
-    mkdir -p gradle app/android ai-sandbox-configuration "${OVERRIDES}/update.d" ../sdk/ndk/30.0.2 ../sdk/ndk/31.0.1
-    printf 'compileSdk=37\nndkVersion=29.0.1\n' > gradle/android-sdk.properties
-    echo 'ARG ANDROID_NDK=29.0.1' > ai-sandbox-configuration/Dockerfile
-    echo 'debugSymbolLevel = "SYMBOL_TABLE"' > app/android/build.gradle.kts
-    for version in 29.0.1 30.0.2 31.0.1; do
-        printf '<remotePackage path="ndk;%s">\n<channelRef ref="channel-0"/>\n</remotePackage>\n' "${version}"
+    mkdir -p gradle/wrapper app/android ai-sandbox-configuration
+    printf 'compileSdk=36\ncompileSdkMinor=0\nbuildToolsVersion=36.0.0\nndkVersion=29.0.1\n' > gradle/android-sdk.properties
+    printf 'toolchainVersion=25\ntoolchainVendor=adoptium\n' > gradle/gradle-daemon-jvm.properties
+    echo 'distributionUrl=https\://services.gradle.org/distributions/gradle-9.1.0-bin.zip' > gradle/wrapper/gradle-wrapper.properties
+    printf '%s\n' '[versions]' 'agp = "9.0.0"' 'billing = "9.1.0"' 'core = "1.0.0"' '# @update hold' 'kept = "1.0.0"' '[libraries]' \
+        'billing = { group = "com.example", name = "billing", version.ref = "billing" }' \
+        'core = { group = "com.example", name = "core", version.ref = "core" }' \
+        'kept = { group = "com.example", name = "kept", version.ref = "kept" }' '[plugins]' \
+        'app = { id = "com.android.application", version.ref = "agp" }' > gradle/libs.versions.toml
+    echo '    id("com.example.settings") version "1.0.0"' > settings.gradle.kts
+    touch app/android/build.gradle.kts
+    printf '%s\n' 'FROM eclipse-temurin:25.0.1_1-jdk AS jdk' 'ARG ANDROID_PLATFORM=36' 'ARG ANDROID_BUILD_TOOLS=36.0.0' \
+        'ARG ANDROID_NDK=29.0.1' 'ARG EMULATOR_API=36.0' > ai-sandbox-configuration/Dockerfile
+    for version in 'platforms;android-36' 'platforms;android-37.0' 'ndk;29.0.1' 'ndk;30.0.2' 'ndk;31.0.1'; do
+        printf '<remotePackage path="%s">\n<channelRef ref="channel-0"/>\n</remotePackage>\n' "${version}"
     done > ../web/dl_google_com_android_repository_repository2_3_xml
-    # 31.0.1 can't strip, which AGP only warns about
+    for version in 36.0 37.0; do
+        printf '<remotePackage path="system-images;android-%s;google_apis;x86_64">\n<channelRef ref="channel-0"/>\n</remotePackage>\n' "${version}"
+    done > ../web/dl_google_com_android_repository_sys_img_google_apis_sys_img2_3_xml
+    echo '[{"version": "9.1.0"}, {"version": "10.0"}]' \
+        | jq 'map(. + {snapshot: false, nightly: false, releaseNightly: false, rcFor: "", milestoneFor: "", broken: false})' \
+        > ../web/services_gradle_org_versions_all
+    echo '{"available_lts_releases": [21, 25, 29]}' > ../web/api_adoptium_net_v3_info_available_releases
+    web_tags library/eclipse-temurin 25.0.1_1-jdk 29.0.1_9-jdk
+    for metadata in com_example_billing:9.1.0:9.2.1 com_example_kept:1.0.0:2.0.0 com_example_core:1.0.0:2.0.0:3.0.0 \
+        com_android_application_com_android_application_gradle_plugin:9.0.0 \
+        com_example_settings_com_example_settings_gradle_plugin:1.0.0:2.0.0; do
+        tr : '\n' <<< "${metadata#*:}" | sed 's|.*|<version>&</version>|' > "../web/dl_google_com_android_maven2_${metadata%%:*}_maven_metadata_xml"
+    done
+    # No Android has this compileSdk yet
+    fake unzip 'cat "${2}"'
+    echo 'minCompileSdk=99' > ../web/dl_google_com_android_maven2_com_example_core_3_0_0_core_3_0_0_aar
+    printf '%s\n' '#!/usr/bin/env bash' 'echo "${*}" >> ../gradle-runs' '[[ "${*}" == *updateDaemonJvm* ]] || exit 1' \
+        'sed -i "s/^toolchainVersion=.*/toolchainVersion=29/" gradle/gradle-daemon-jvm.properties' > gradlew
+    chmod +x gradlew
+    unset ANDROID_HOME ANDROID_SDK_ROOT
+
+    printf 'HOLD[%s]="not yet"\n' compileSdk ndk gradle java com.example.settings > update.conf
+    mkdir -p "${OVERRIDES}"
+    mv update.conf "${OVERRIDES}/update.conf"
+    expect_exit 0 "${UPDATE}" android
+    expect_output "ndk: held by update.conf: not yet"
+    # The catalog has its own way to hold a version
+    expect_output "billing: 9.1.0 → 9.2.1"
+    expect_line gradle/android-sdk.properties "compileSdk=36"
+    expect_line gradle/android-sdk.properties "ndkVersion=29.0.1"
+    expect_line gradle/gradle-daemon-jvm.properties "toolchainVersion=25"
+    grep -q 'gradle-9.1.0-bin' gradle/wrapper/gradle-wrapper.properties || fail "Gradle was not held"
+    expect_line settings.gradle.kts '    id("com.example.settings") version "1.0.0"'
+    [[ ! -e ../gradle-runs ]] || fail "Gradle was run"
+
+    rm "${OVERRIDES}/update.conf"
+    expect_exit 0 "${UPDATE}" android
+    expect_line gradle/libs.versions.toml 'billing = "9.2.1"'
+    expect_line gradle/libs.versions.toml 'core = "2.0.0"'
+    expect_output "core: 3.0.0 can't be used yet: com.example:core:3.0.0 needs compileSdk 99 (project: 37)"
+    expect_line gradle/libs.versions.toml 'kept = "1.0.0"'
+    expect_line gradle/android-sdk.properties "compileSdk=37"
+    expect_line gradle/android-sdk.properties "ndkVersion=31.0.1"
+    expect_line ai-sandbox-configuration/Dockerfile "ARG ANDROID_PLATFORM=37.0"
+    expect_line ai-sandbox-configuration/Dockerfile "ARG ANDROID_NDK=31.0.1"
+    expect_line ai-sandbox-configuration/Dockerfile "ARG EMULATOR_API=37.0"
+    expect_line ai-sandbox-configuration/Dockerfile "FROM eclipse-temurin:29.0.1_9-jdk AS jdk"
+    expect_line gradle/gradle-daemon-jvm.properties "toolchainVersion=29"
+    grep -q 'gradle-10.0-bin' gradle/wrapper/gradle-wrapper.properties || fail "Gradle was not updated"
+    expect_line settings.gradle.kts '    id("com.example.settings") version "2.0.0"'
+    [[ "$(wc -l < ../gradle-runs)" -eq 1 ]] || fail "the project was built: $(cat ../gradle-runs)"
+}
+
+# The NDK's faults are only warnings in a build
+test_android_check_ndk() {
+    local check="code-quality-config/scripts/android/ci/check_ndk.sh"
+    make_project
+    mkdir -p app/android
+    echo 'debugSymbolLevel = "SYMBOL_TABLE"' > app/android/build.gradle.kts
     cat > gradlew <<'EOF'
 #!/usr/bin/env bash
 case "${*}" in
     *:tasks*) printf '%s - x\n' stripGithubDebugDebugSymbols stripPlayDebugDebugSymbols stripPlayDebugAndroidTestDebugSymbols \
         extractPlayReleaseNativeSymbolTables extractPlayNonMinifiedReleaseNativeSymbolTables ;;
     *)
-        echo "${*}" >> ../gradle-runs
-        ! grep -q ndkVersion=31 gradle/android-sdk.properties || echo "Unable to strip the following libraries"
-        mkdir -p app/android/build/intermediates/native_symbol_tables/playRelease
-        touch app/android/build/intermediates/native_symbol_tables/playRelease/a.so.sym
+        echo "${*}" > ../gradle-run
+        echo "${NDK_SAYS:-}"
+        [[ -z "${NDK_SYMBOLS:-}" ]] || {
+            mkdir -p app/android/build/intermediates/native_symbol_tables/playRelease
+            touch app/android/build/intermediates/native_symbol_tables/playRelease/a.so.sym
+        }
         ;;
 esac
 EOF
     chmod +x gradlew
-    # Only this part of the android update
-    printf 'add_update ndk-only "NDK"\nupdate_ndk_only() { set_android_paths; update_ndk; }\n' > "${OVERRIDES}/update.d/99-ndk.sh"
-    export ANDROID_HOME="${PWD}/../sdk"
-
-    echo 'HOLD[ndk]="the tests need it"' > "${OVERRIDES}/update.conf"
-    expect_exit 0 "${UPDATE}" ndk-only
-    expect_output "ndk: held by update.conf: the tests need it"
-    expect_line gradle/android-sdk.properties "ndkVersion=29.0.1"
-
-    rm "${OVERRIDES}/update.conf"
-    expect_exit 0 "${UPDATE}" ndk-only
-    expect_output "NDK 31.0.1 failed its proof"
-    expect_line gradle/android-sdk.properties "ndkVersion=30.0.2"
-    expect_line ai-sandbox-configuration/Dockerfile "ARG ANDROID_NDK=30.0.2"
-    grep -q ':app:android:extractPlayReleaseNativeSymbolTables :app:android:stripGithubDebugDebugSymbols :app:android:stripPlayDebugDebugSymbols$' \
-        ../gradle-runs || fail "not the tasks of the app's variants"
-
-    # The project's own proof, which 31.0.1 passes: there is no warning
-    sed -i 's/Unable to strip/All good:/' gradlew
-    echo 'NDK_PROOF_TASKS=(:app:android:mine)' > "${OVERRIDES}/update.conf"
-    expect_exit 0 "${UPDATE}" ndk-only
-    expect_line gradle/android-sdk.properties "ndkVersion=31.0.1"
-    grep -q ' :app:android:mine$' ../gradle-runs || fail "not the project's own task"
+    NDK_SYMBOLS=true expect_exit 0 "${check}"
+    grep -q ':app:android:extractPlayReleaseNativeSymbolTables --rerun :app:android:stripGithubDebugDebugSymbols --rerun :app:android:stripPlayDebugDebugSymbols --rerun$' \
+        ../gradle-run || fail "not the tasks of the app's variants: $(cat ../gradle-run)"
+    NDK_SYMBOLS=true NDK_SAYS="Unable to strip the following libraries" expect_exit 1 "${check}"
+    expect_output "The NDK can't process the app's native libraries"
+    expect_exit 1 "${check}"
+    expect_output "The NDK extracted no symbols"
+    NDK_SYMBOLS=true expect_exit 0 "${check}" :app:android:mine
+    grep -q ' :app:android:mine --rerun$' ../gradle-run || fail "not the project's own task"
 }
 
 # The project's own image is set by its release, whether git or GitHub's runner says what the project is called

@@ -11,7 +11,8 @@
 #               An update that fails is reported, and the others still run: one registry that is down doesn't stop the rest.
 #               Pre-releases are never used. A new MAJOR version of a Docker image is reported instead of applied.
 #
-#               This only edits files. Run the gate afterwards to prove the result.
+#               This only edits files. An update never builds the project, and never takes a version back because something fails with it:
+#               that is for the gate and the CI to find out, so that a failing job tells the user. Run the gate afterwards.
 #
 #               scripts/README.md explains how a project configures, extends or replaces the updates.
 #

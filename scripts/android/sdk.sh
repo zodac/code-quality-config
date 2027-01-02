@@ -54,14 +54,17 @@ install_sdk_package() {
     [[ -d "${sdk}/${check_dir}" ]]
 }
 
-# ── 0. compileSdk (proven by a build) ─────────────────────────────────────────
+# The same, for a version just moved to: whatever builds the project next needs it. Not a reason to leave the version as it was
+provide_sdk_package() {
+    install_sdk_package "${@}" || warn "Could not install ${1}, which the build now needs"
+}
+
+# ── 0. compileSdk ─────────────────────────────────────────────────────────────
 # compileSdk decides which AndroidX releases the catalog step may take (each declares a minimum), so
-# leaving it behind freezes most of the catalog. It is adopted the same way as a JDK major: for each
-# newer stable Android platform (newest first), install it, set compileSdk, and build + unit-test the
-# project exactly as committed; the first that passes is kept, and written into ai-sandbox-configuration/Dockerfile's
-# SDK package install + its check (the workflows pin no platform - android/ci/sdk_packages.sh
-# reads it from gradle/android-sdk.properties at run time). Runs FIRST, before any dependency moves, so a failure is the platform's alone - and so the
-# catalog step then vets libraries against the new value.
+# leaving it behind freezes most of the catalog. It moves to the newest stable Android platform, and ai-sandbox-configuration/Dockerfile's
+# SDK package install + its check with it (the workflows pin no platform - android/ci/sdk_packages.sh
+# reads it from gradle/android-sdk.properties at run time). Runs FIRST, so that the catalog step vets libraries against the new value.
+# HOLD[compileSdk] in update.conf keeps the one that the project has.
 #
 # Minor SDK releases (36.1, 37.2) are platforms in their own right - each its own SDK package, adding
 # APIs - so a platform is identified as API.MINOR throughout ("36" is 36.0): compileSdk carries the API
@@ -129,60 +132,27 @@ update_compile_sdk() {
         return 0
     fi
 
-    local candidates=() version package platforms
-    platforms=$(stable_android_platforms)
-    while read -r version package; do
-        [[ -n "${version}" ]] && is_newer "${version}" "${current}" && candidates+=("${version} ${package}")
-    done <<< "${platforms}"
-    if [[ "${#candidates[@]}" -eq 0 ]]; then
+    ! is_held compileSdk || return 0
+
+    local version package
+    read -r version package <<< "$(stable_android_platforms | sed -n 1p)"
+    if [[ -z "${version}" ]] || ! is_newer "${version}" "${current}"; then
         return 0
     fi
-    if [[ "${UPDATE_SKIP_BUILD:-false}" == true ]]; then
-        warn "Android ${candidates[0]%% *} is available, but UPDATE_SKIP_BUILD means it cannot be proven - not adopted"
-        return 0
-    fi
-
-    local candidate backup="${ANDROID_DIR}/android-sdk.properties.orig"
-    cp "${ANDROID_SDK_PROPERTIES}" "${backup}"
-
-    for candidate in "${candidates[@]}"; do
-        read -r version package <<< "${candidate}"
-        echo "  --- compileSdk ${version} (platforms;${package})"
-        if ! install_sdk_package "platforms;${package}" "platforms/${package}"; then
-            warn "Could not install platforms;${package}, skipping it"
-            continue
-        fi
-
-        set_compile_sdk "${version}"
-        echo "    Building..."
-        if run_gradle_build; then
-            # The sandbox's platform pin, whatever era its name is from (android-35, android-37.0,
-            # android-36.1). The workflows pin none - they ask android/ci/sdk_packages.sh,
-            # which reads gradle/android-sdk.properties.
-            sed -i -E "s#platforms([;/])android-[0-9]+(\\.[0-9]+)?([^0-9.a-z-]|$)#platforms\\1${package}\\3#g
-                s#^(ARG ANDROID_PLATFORM=)[0-9.]+#\\1${package#android-}#" "${ANDROID_SANDBOX}"
-            PROJECT_COMPILE_SDK="${version%%.*}"
-            report compileSdk "${current}" "${version}"
-            return 0
-        fi
-        warn "The build fails with compileSdk ${version}:"
-        show_build_failure
-        cp "${backup}" "${ANDROID_SDK_PROPERTIES}"
-    done
-
-    echo "  compileSdk=${current} (no newer platform builds)"
-    return 0
+    set_compile_sdk "${version}"
+    # The sandbox's platform pin, whatever era its name is from (android-35, android-37.0, android-36.1)
+    sed -i -E "s#platforms([;/])android-[0-9]+(\\.[0-9]+)?([^0-9.a-z-]|$)#platforms\\1${package}\\3#g
+        s#^(ARG ANDROID_PLATFORM=)[0-9.]+#\\1${package#android-}#" "${ANDROID_SANDBOX}"
+    report compileSdk "${current}" "${version}"
+    provide_sdk_package "platforms;${package}" "platforms/${package}"
 }
 
-# ── 0b. NDK (proven by symbol extraction) ─────────────────────────────────────
-# The NDK is taken by default: each stable one newer than `ndkVersion` is tried, newest first, majors included, until one passes its proof.
-# An app here compiles no native code: the NDK only extracts the symbol tables of the native libraries that AndroidX ships
-# (`debugSymbolLevel` in the release build type, which puts them in the App Bundle for Play) and strips those libraries. So the proof is
-# exactly that, without a warning. It is written into ai-sandbox-configuration/Dockerfile too (the workflows pin none:
-# android/ci/sdk_packages.sh reads it from gradle/android-sdk.properties). The full build still runs at the end
-# (verify_build), as gradle/android-sdk.properties has then changed.
+# ── 0b. NDK ───────────────────────────────────────────────────────────────────
+# The newest stable one, majors included. It is written into ai-sandbox-configuration/Dockerfile too (the workflows pin none:
+# android/ci/sdk_packages.sh reads it from gradle/android-sdk.properties). HOLD[ndk] in update.conf keeps the one that the project has.
 #
-# A project overrides this in update.conf: HOLD[ndk]="why" keeps the version it has, and NDK_PROOF_TASKS=(tasks) proves with other tasks.
+# An app here compiles no native code: the NDK only strips the native libraries that AndroidX ships, and extracts their symbols. The build
+# only warns when it can't, so CI runs android/ci/check_ndk.sh to find that out.
 #
 # NDK packages are named by their full version (ndk;30.0.16248370). Betas and release candidates sit on
 # a non-stable channel and carry a <preview> revision; neither is ever taken.
@@ -209,38 +179,6 @@ stable_ndk_versions() {
     ' <<< "${manifest}" | sort -V -r
 }
 
-# The app's tasks that use the NDK, in NDK_PROOF_TASKS, unless update.conf has set them. Their names have the app's variants in them
-# (stripGithubDebugDebugSymbols, or stripDebugDebugSymbols without any), so they are asked from Gradle.
-find_ndk_proof_tasks() {
-    local project=":${ANDROID_APP//\//:}" tasks
-    [[ "${#NDK_PROOF_TASKS[@]}" -eq 0 ]] || return 0
-    ./gradlew --no-daemon --console=plain "${project}:tasks" --all > "${BUILD_LOG}" 2>&1 || return 1
-    tasks=$(grep -oE '^(strip[A-Za-z0-9]*DebugDebugSymbols|extract[A-Za-z0-9]*ReleaseNativeSymbolTables)\b' "${BUILD_LOG}" \
-        | grep -vE 'AndroidTest|NonMinified|Benchmark' | sort -u || true)
-    [[ -n "${tasks}" ]] || return 0
-    mapfile -t NDK_PROOF_TASKS <<< "${tasks}"
-    NDK_PROOF_TASKS=("${NDK_PROOF_TASKS[@]/#/"${project}:"}")
-}
-
-# Runs the tasks the NDK serves; succeeds only if they pass, warn-free, and wrote symbol files if the app asks for those. (AGP falls
-# back to a warning, not a failure, when it cannot use the NDK, so the warning is what gives it away.) Without any such task there is
-# nothing to prove, and the full build at the end decides.
-prove_ndk() {
-    find_ndk_proof_tasks || return 1
-    [[ "${#NDK_PROOF_TASKS[@]}" -gt 0 ]] || return 0
-    rm -rf "${NDK_SYMBOLS_DIR}"
-    ./gradlew --no-daemon --console=plain "${NDK_PROOF_TASKS[@]}" > "${BUILD_LOG}" 2>&1 || return 1
-    if grep -qiE 'unable to (strip|extract)' "${BUILD_LOG}"; then
-        echo "The NDK tasks warned:" >> "${BUILD_LOG}"
-        return 1
-    fi
-    grep -qs debugSymbolLevel "${ANDROID_APP}/build.gradle.kts" || return 0
-    [[ -n "$(find "${NDK_SYMBOLS_DIR}" -type f -name '*.sym' 2>/dev/null)" ]] || {
-        echo "No symbol files under ${NDK_SYMBOLS_DIR}" >> "${BUILD_LOG}"
-        return 1
-    }
-}
-
 update_ndk() {
     echo "  ── Checking for a newer Android NDK"
 
@@ -250,43 +188,17 @@ update_ndk() {
         warn "Could not read ndkVersion from ${ANDROID_SDK_PROPERTIES}, skipping"
         return 0
     fi
-    if [[ -v "HOLD[ndk]" ]]; then
-        echo "  ndk: held by update.conf: ${HOLD[ndk]}"
+    ! is_held ndk || return 0
+
+    local version
+    version=$(stable_ndk_versions | sed -n 1p)
+    if [[ -z "${version}" ]] || ! is_newer "${version}" "${current}"; then
         return 0
     fi
-
-    local candidates=() version
-    while IFS= read -r version; do
-        [[ -n "${version}" ]] && is_newer "${version}" "${current}" && candidates+=("${version}")
-    done < <(stable_ndk_versions)
-    if [[ "${#candidates[@]}" -eq 0 ]]; then
-        return 0
-    fi
-    if [[ "${UPDATE_SKIP_BUILD:-false}" == true ]]; then
-        warn "NDK ${candidates[0]} is available, but UPDATE_SKIP_BUILD means it cannot be proven - not adopted"
-        return 0
-    fi
-
-    for version in "${candidates[@]}"; do
-        echo "  --- NDK ${version}"
-        if ! install_sdk_package "ndk;${version}" "ndk/${version}"; then
-            warn "Could not install ndk;${version}, skipping it"
-            continue
-        fi
-        set_sdk_property ndkVersion "${version}"
-        echo "    Proving it on the native libraries..."
-        if prove_ndk; then
-            sed -i -E "s#ndk([;/])[0-9]+\\.[0-9]+\\.[0-9]+#ndk\\1${version}#g; s#^(ARG ANDROID_NDK=)[0-9.]+#\\1${version}#" "${ANDROID_SANDBOX}"
-            report NDK "${current}" "${version}"
-            return 0
-        fi
-        warn "NDK ${version} failed its proof:"
-        show_build_failure
-        set_sdk_property ndkVersion "${current}"
-    done
-
-    echo "  ndkVersion=${current} (no newer NDK passes its proof)"
-    return 0
+    set_sdk_property ndkVersion "${version}"
+    sed -i -E "s#ndk([;/])[0-9]+\\.[0-9]+\\.[0-9]+#ndk\\1${version}#g; s#^(ARG ANDROID_NDK=)[0-9.]+#\\1${version}#" "${ANDROID_SANDBOX}"
+    report NDK "${current}" "${version}"
+    provide_sdk_package "ndk;${version}" "ndk/${version}"
 }
 
 # ── 5. Android cmdline-tools (any Dockerfile that downloads them) ────────────────────────────────
